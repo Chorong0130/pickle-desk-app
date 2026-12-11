@@ -122,7 +122,6 @@ class CctvRepository(
         private const val DISCONNECT_DELAY_MS = 60_000L
 
         private const val PROXIMITY_SCAN_INTERVAL_MS = 20_000L
-        private const val PROXIMITY_SDP_INTERVAL_MS = 20_000L
         private const val PRESENCE_HOLD_MS = 60_000L
 
         private const val ANALYSIS_INTERVAL_MS = 1_000L
@@ -252,8 +251,6 @@ class CctvRepository(
     private var lastSeenAt = 0L
 
     private var lastDiscoveryAt = 0L
-
-    private var lastSdpRequestAt = 0L
 
     private var discoveryInFlight = false
 
@@ -410,30 +407,6 @@ class CctvRepository(
                     // 기준 기기를 찾았으므로 검색을 종료한다.
                     cancelProximityDiscovery(
                         ownedOnly = false
-                    )
-                }
-
-                /*
-                 * 일반 검색으로 잡히지 않는 페어링 기기는
-                 * SDP 서비스 조회 결과로 근접 여부를 갱신한다.
-                 */
-                BluetoothDevice.ACTION_UUID -> {
-
-                    @Suppress("DEPRECATION")
-                    val uuids = intent.getParcelableArrayExtra(
-                        BluetoothDevice.EXTRA_UUID
-                    )
-
-                    if (uuids.isNullOrEmpty()) {
-                        Log.d(TAG, "SDP response empty")
-                        return
-                    }
-
-                    lastSeenAt = SystemClock.elapsedRealtime()
-
-                    Log.d(
-                        TAG,
-                        "SDP response received: ${uuids.size} UUIDs"
                     )
                 }
 
@@ -762,7 +735,6 @@ class CctvRepository(
             lastKnownConnected = null
             aclConnected = null
             previouslySeenInGatt = false
-            autoSuppressed = phoneAtHome == true
 
             val current = _state.value
 
@@ -778,13 +750,16 @@ class CctvRepository(
                 targetDetectedByScan = false,
                 disconnectedSeconds = 0L,
 
-                monitoring = if (current.armedByAuto) {
+                monitoring = if (
+                    current.armedByAuto && phoneAtHome != false
+                ) {
                     false
                 } else {
                     current.monitoring
                 },
 
-                armedByAuto = false,
+                armedByAuto =
+                    current.armedByAuto && phoneAtHome == false,
                 lastError = null
             )
 
@@ -812,7 +787,6 @@ class CctvRepository(
                 .apply()
 
             disconnectedSince = null
-            autoSuppressed = phoneAtHome == true
 
             val current = _state.value
 
@@ -856,7 +830,9 @@ class CctvRepository(
 
             val current = _state.value
 
-            autoSuppressed = value == true
+            if (value != null) {
+                autoSuppressed = value
+            }
 
             _state.value = current.copy(
                 phoneAtHome = value,
@@ -880,6 +856,10 @@ class CctvRepository(
                 syncCamera()
             } else if (active) {
                 checkBluetooth()
+            } else if (value == false) {
+                refreshPermissions()
+                _state.value = withGpsAutoArm(_state.value)
+                syncCamera()
             }
         }
     }
@@ -905,7 +885,7 @@ class CctvRepository(
              * 자동 감시 중 수동 시작은 수동 감시로 전환한다.
              * 수동 중지는 같은 부재중 세션의 자동 재시작을 막는다.
              */
-            autoSuppressed = !enabled || phoneAtHome == true
+            autoSuppressed = !enabled
             disconnectedSince = null
 
             _state.value = _state.value.copy(
@@ -948,9 +928,6 @@ class CctvRepository(
             )
             addAction(
                 BluetoothAdapter.ACTION_DISCOVERY_FINISHED
-            )
-            addAction(
-                BluetoothDevice.ACTION_UUID
             )
         }
 
@@ -1118,8 +1095,25 @@ class CctvRepository(
         cancelProximityDiscovery()
         lastSeenAt = 0L
         lastDiscoveryAt = 0L
-        lastSdpRequestAt = 0L
         discoveryInFlight = false
+    }
+
+    private fun withGpsAutoArm(current: CctvState): CctvState {
+        val shouldArm =
+            current.autoEnabled &&
+                phoneAtHome == false &&
+                !autoSuppressed &&
+                current.cameraPermissionGranted &&
+                !current.monitoring
+
+        return if (shouldArm) {
+            current.copy(
+                monitoring = true,
+                armedByAuto = true
+            )
+        } else {
+            current
+        }
     }
 
     private fun checkBluetooth() {
@@ -1130,7 +1124,7 @@ class CctvRepository(
 
         refreshPermissions()
 
-        val current = _state.value
+        val current = withGpsAutoArm(_state.value)
 
         val adapter = bluetoothAdapter
 
@@ -1165,13 +1159,16 @@ class CctvRepository(
                 targetDetectedByScan = false,
                 disconnectedSeconds = 0L,
 
-                monitoring = if (current.armedByAuto) {
+                monitoring = if (
+                    current.armedByAuto && phoneAtHome != false
+                ) {
                     false
                 } else {
                     current.monitoring
                 },
 
-                armedByAuto = false
+                armedByAuto =
+                    current.armedByAuto && phoneAtHome == false
             )
 
             syncCamera()
@@ -1203,13 +1200,16 @@ class CctvRepository(
                 targetDetectedByScan = false,
                 disconnectedSeconds = 0L,
 
-                monitoring = if (current.armedByAuto) {
+                monitoring = if (
+                    current.armedByAuto && phoneAtHome != false
+                ) {
                     false
                 } else {
                     current.monitoring
                 },
 
-                armedByAuto = false,
+                armedByAuto =
+                    current.armedByAuto && phoneAtHome == false,
                 lastError =
                     "기준 기기 연결 또는 페어링 확인 필요"
             )
@@ -1269,42 +1269,6 @@ class CctvRepository(
             lastSeenAt = now
         }
 
-        // -----------------------------------------------------
-        // SDP proximity fallback
-        // -----------------------------------------------------
-
-        /*
-         * 일반 블루투스 검색으로 기준 기기가 발견되지 않으면
-         * SDP 서비스 UUID 조회를 통해 근접 여부를 확인한다.
-         *
-         * 최근 감지 기록이 없거나 유지 시간이 만료된 경우에만
-         * 20초 간격으로 SDP 조회를 요청한다.
-         */
-        if (
-            (
-                lastSeenAt == 0L ||
-                    now - lastSeenAt > PRESENCE_HOLD_MS
-                ) &&
-            now - lastSdpRequestAt >= PROXIMITY_SDP_INTERVAL_MS
-        ) {
-
-            try {
-
-                lastSdpRequestAt = now
-
-                val requested = device.fetchUuidsWithSdp()
-
-                if (requested) {
-                    Log.d(TAG, "SDP fetch requested")
-                } else {
-                    Log.w(TAG, "SDP fetch start failed")
-                }
-
-            } catch (e: SecurityException) {
-                Log.w(TAG, "SDP fetch denied", e)
-            }
-        }
-
         /*
          * 연결 상태를 확인할 수 없더라도 검색으로
          * 기준 기기를 발견했다면 근접 상태로 판단한다.
@@ -1333,7 +1297,6 @@ class CctvRepository(
         if (present) {
 
             disconnectedSince = null
-            autoSuppressed = phoneAtHome == true
 
             _state.value = current.copy(
                 targetConnected = connectedNow,
@@ -1341,13 +1304,16 @@ class CctvRepository(
                 targetDetectedByScan = !connectedNow,
                 disconnectedSeconds = 0L,
 
-                monitoring = if (current.armedByAuto) {
+                monitoring = if (
+                    current.armedByAuto && phoneAtHome != false
+                ) {
                     false
                 } else {
                     current.monitoring
                 },
 
-                armedByAuto = false,
+                armedByAuto =
+                    current.armedByAuto && phoneAtHome == false,
                 lastError = connectionErrorCleared
             )
 
@@ -1379,7 +1345,7 @@ class CctvRepository(
 
         val shouldArm =
             current.autoEnabled &&
-                phoneAtHome != true &&
+                phoneAtHome == null &&
                 !autoSuppressed &&
                 !current.monitoring &&
                 current.cameraPermissionGranted &&
