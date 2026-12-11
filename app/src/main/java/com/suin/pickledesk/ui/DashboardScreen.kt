@@ -72,7 +72,6 @@ import com.suin.pickledesk.data.setScheduleItem
 import com.suin.pickledesk.data.removeScheduleItem
 import com.suin.pickledesk.data.setWakeAlarm
 import com.suin.pickledesk.data.setMoneyItem
-import com.suin.pickledesk.data.setTransitSettings
 import com.suin.pickledesk.data.MoneyItem
 import com.suin.pickledesk.data.WakeAlarmSettings
 import org.json.JSONObject
@@ -1888,76 +1887,6 @@ fun DashboardScreen(
         }
     }
 
-    // ---------------------------------------------------------
-    // 이동 메모 저장 (status.json)
-    // ---------------------------------------------------------
-
-    fun saveTransitMemo(
-        home: String,
-        memo: String
-    ) {
-
-        if (savingStatus) {
-            return
-        }
-
-        savingStatus = true
-        statusSaveMessage = null
-
-        statusEditorScope.launch {
-
-            try {
-
-                statusEditMutex.withLock {
-
-                    val outcome = statusEditor.edit { root ->
-
-                        setTransitSettings(
-                            root = root,
-                            home = home,
-                            memo = memo,
-                            favoritesJson = null
-                        )
-                    }
-
-                    when (outcome) {
-
-                        is SaveOutcome.Success -> {
-
-                            snapshot = snapshot.copy(
-                                data = outcome.data,
-                                source = DataSource.REMOTE,
-                                fetchedAt =
-                                    System.currentTimeMillis()
-                            )
-
-                            statusSaveMessage =
-                                "이동 메모를 저장했어요"
-                        }
-
-                        is SaveOutcome.Failure -> {
-
-                            statusSaveMessage = outcome.message
-                        }
-                    }
-                }
-
-            } catch (e: CancellationException) {
-
-                throw e
-
-            } catch (e: Exception) {
-
-                statusSaveMessage =
-                    "이동 메모를 저장하지 못했어요"
-
-            } finally {
-
-                savingStatus = false
-            }
-        }
-    }
-
     Scaffold(
         containerColor =
             DeskColors.Background,
@@ -2208,20 +2137,6 @@ fun DashboardScreen(
                         // Schedule transit briefing + live bus + favorites
                         // (shares one repository and one polling effect)
                         // -------------------------------------
-
-                        TransitMemoCard(
-                            settings = data.transit,
-
-                            saving = savingStatus,
-
-                            onSave = { home, memo ->
-
-                                saveTransitMemo(
-                                    home = home,
-                                    memo = memo
-                                )
-                            }
-                        )
 
                         TransitTripBriefingSection(
                             calendar = calendar,
