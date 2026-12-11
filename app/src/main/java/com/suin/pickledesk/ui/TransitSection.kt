@@ -575,6 +575,29 @@ private fun TransitTrackedRow(favorite: FavoriteTransit, state: TransitStopState
                 }
             }
         }
+
+        // 동일 노선의 양방향 정류장을 구분하기 위해 방면을 표시한다.
+        if (favorite.direction.isNotBlank()) {
+            val direction = favorite.direction.trim()
+            val directionText = if (direction.endsWith("방면")) {
+                direction
+            } else {
+                "$direction 방면"
+            }
+
+            Text(
+                text = if (directionText.length > 20) {
+                    directionText.take(19) + "…"
+                } else {
+                    directionText
+                },
+                fontSize = 11.sp,
+                color = DeskColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
         if (arrival == null || state == null) {
             TransitStatusText(state)
         } else {

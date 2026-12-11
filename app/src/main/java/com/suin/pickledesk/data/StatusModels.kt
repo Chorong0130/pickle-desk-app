@@ -32,7 +32,8 @@ data class TransitPlan(
     val rideMinutes: Int = 0,
     val transferMinutes: Int = 0,
     val bufferMinutes: Int = 0,
-    val legs: List<TransitLeg> = emptyList()
+    val legs: List<TransitLeg> = emptyList(),
+    val trackingStops: List<TransitLeg> = emptyList()
 ) {
     val totalMinutes: Int get() = walkMinutes + rideMinutes + transferMinutes + bufferMinutes
     val hasBreakdown: Boolean get() = totalMinutes > 0
@@ -145,6 +146,25 @@ object StatusParser {
                 }
             }
 
+            // 실시간 조회용 정류장 목록을 별도로 파싱한다.
+            val trackingArray = transit.optJSONArray("trackingStops")
+            val trackingStops = mutableListOf<TransitLeg>()
+
+            if (trackingArray != null) {
+                for (index in 0 until trackingArray.length()) {
+                    val stop = trackingArray.optJSONObject(index)
+                        ?: continue
+                    trackingStops.add(
+                        TransitLeg(
+                            routeName = stop.safeString("routeName"),
+                            stopId = stop.safeString("stopId"),
+                            stopName = stop.safeString("stopName"),
+                            direction = stop.safeString("direction")
+                        )
+                    )
+                }
+            }
+
             TransitPlan(
                 walkMinutes = transit.optInt("walkMinutes", 0)
                     .coerceAtLeast(0),
@@ -154,7 +174,8 @@ object StatusParser {
                     .coerceAtLeast(0),
                 bufferMinutes = transit.optInt("bufferMinutes", 0)
                     .coerceAtLeast(0),
-                legs = legs
+                legs = legs,
+                trackingStops = trackingStops
             )
         } catch (_: Exception) {
             null

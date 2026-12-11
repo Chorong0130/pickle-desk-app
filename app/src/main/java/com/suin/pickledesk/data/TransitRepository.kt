@@ -1433,21 +1433,38 @@ class TransitRepository(
         briefing: TransitTripBriefing,
         favorites: List<FavoriteTransit>
     ): List<FavoriteTransit> {
+        val trackingStops = briefing.plan?.trackingStops.orEmpty()
         val legs = briefing.plan?.legs.orEmpty()
-        if (legs.isEmpty()) return briefing.matched
 
-        val leg = legs.firstOrNull {
-            it.stopId.isNotBlank() && it.routeName.isNotBlank()
-        } ?: return emptyList()
+        // 실시간 조회용 정류장이 지정되면 해당 목록을 우선 사용한다.
+        val targets = if (trackingStops.isNotEmpty()) {
+            trackingStops.filter {
+                it.stopId.isNotBlank() &&
+                    it.routeName.isNotBlank()
+            }
+        } else {
+            // 별도 정류장 목록이 없으면 기존 추적 방식을 유지한다.
+            if (legs.isEmpty()) return briefing.matched
 
-        val stopId = leg.stopId.trim()
-        val routeName = leg.routeName.trim()
+            val leg = legs.firstOrNull {
+                it.stopId.isNotBlank() &&
+                    it.routeName.isNotBlank()
+            } ?: return emptyList()
 
-        return listOf(
+            listOf(leg)
+        }
+
+        // 기존 즐겨찾기를 재사용하고 없으면 임시 항목을 생성한다.
+        return targets.map { leg ->
+            val stopId = leg.stopId.trim()
+            val routeName = leg.routeName.trim()
+
             favoriteForLeg(leg, favorites) ?: FavoriteTransit(
                 id = "plan:$stopId:$routeName",
-                label = listOf(leg.stopName.ifBlank { stopId }, routeName)
-                    .joinToString(" · "),
+                label = listOf(
+                    leg.stopName.ifBlank { stopId },
+                    routeName
+                ).joinToString(" · "),
                 provider = TransitProvider.SEOUL_BUS,
                 stopId = stopId,
                 stopName = leg.stopName.trim(),
@@ -1456,7 +1473,7 @@ class TransitRepository(
                 keywords = emptyList(),
                 destination = ""
             )
-        ).distinctBy { it.id }
+        }.distinctBy { it.id }
     }
 
     fun nextScheduleAfter(

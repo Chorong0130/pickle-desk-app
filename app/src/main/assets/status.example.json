@@ -54,6 +54,20 @@
             "stopName": "출발 정류장",
             "direction": "목적지 방면"
           }
+        ],
+        "trackingStops": [
+          {
+            "routeName": "간선버스",
+            "stopId": "00000",
+            "stopName": "출발 정류장",
+            "direction": "시내 방면"
+          },
+          {
+            "routeName": "간선버스",
+            "stopId": "00001",
+            "stopName": "반대편 정류장",
+            "direction": "외곽 방면"
+          }
         ]
       }
     },
