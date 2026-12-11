@@ -1396,22 +1396,14 @@ fun DashboardScreen(
 
 
                         // -------------------------------------
-                        // Next schedule transit briefing
+                        // Schedule transit briefing + live bus + favorites
+                        // (shares one repository and one polling effect)
                         // -------------------------------------
 
-                        TransitBriefingCard(
+                        TransitTripBriefingSection(
                             calendar = calendar,
+
                             schedule = data.schedule,
-                            prefs = prefs
-                        )
-
-
-                        // -------------------------------------
-                        // Frequently used stops and routes
-                        // -------------------------------------
-
-                        TransitFavoritesSection(
-                            calendar = calendar,
 
                             prefs = prefs
                         )

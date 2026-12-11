@@ -15,7 +15,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
@@ -44,7 +46,8 @@ data class FavoriteTransit(
     val direction: String,
     val keywords: List<String>,
     val destination: String,
-    val cityCode: String = "25"
+    val cityCode: String = "25",
+    val travelMinutes: Int = 0
 )
 
 data class TransitArrival(
@@ -53,7 +56,13 @@ data class TransitArrival(
     val firstMessage: String,
     val secondMessage: String,
     val remainingStops: Int?,
-    val matchKeys: List<String> = emptyList()
+    val matchKeys: List<String> = emptyList(),
+    val minutesUntil: Long? = null,
+    val stopsBefore: Int? = null,
+    val lastStationName: String = "",
+    val nextStationName: String = "",
+    val sectionName: String = "",
+    val vehicleLabel: String = ""
 )
 
 data class TransitStopState(
@@ -71,7 +80,22 @@ data class TransitTripBriefing(
     val eventLocation: String,
     val minutesUntilStart: Long,
     val matched: List<FavoriteTransit>,
-    val subtitle: String = ""
+    val subtitle: String = "",
+    val eventEndMillis: Long = 0L,
+    val hasExplicitTime: Boolean = true,
+    val plan: TransitPlan? = null,
+    val travelMinutes: Int,
+    val departMillis: Long,
+    val minutesUntilDeparture: Long
+)
+
+data class TransitNextSchedule(
+    val millis: Long,
+    val dateLabel: String,
+    val title: String,
+    val timeLabel: String,
+    val memo: String,
+    val hasExplicitTime: Boolean
 )
 
 class TransitRepository(
@@ -101,6 +125,9 @@ class TransitRepository(
             24L * 60L * 60L * 1000L
 
         private const val MAX_BRIEFINGS = 3
+
+        // 이동 70분 + 여유 10분 기본 가정
+        private const val DEFAULT_TRAVEL_MINUTES = 80
 
         private const val SEOUL_BUS_URL =
             "http://ws.bus.go.kr/api/rest/stationinfo/getStationByUid"
@@ -475,7 +502,10 @@ class TransitRepository(
                                 "cityCode"
                             ).ifBlank {
                                 "25"
-                            }
+                            },
+                            travelMinutes = item.optInt(
+                                "travelMinutes", 0
+                            ).coerceAtLeast(0)
                         )
                     )
 
@@ -526,6 +556,7 @@ class TransitRepository(
                     put("keywords", keywordsArray)
                     put("destination", favorite.destination)
                     put("cityCode", favorite.cityCode)
+                    put("travelMinutes", favorite.travelMinutes)
                 }
 
                 array.put(item)
@@ -757,7 +788,20 @@ class TransitRepository(
                 direction = jsonString(item, "adirection"),
                 firstMessage = jsonString(item, "arrmsg1"),
                 secondMessage = jsonString(item, "arrmsg2"),
-                fallbackDirection = favorite.direction
+                fallbackDirection = favorite.direction,
+                arrivalSeconds1 = jsonString(item, "traTime1"),
+                lastStation1 = jsonString(item, "stationNm1"),
+                nextStation = jsonString(item, "nxtStn"),
+                section = jsonString(item, "sectNm"),
+                vehicleNumber1 = jsonString(item, "plainNo1"),
+                vehicleId1 = jsonString(item, "vehId1"),
+                stopOrder = jsonString(item, "staOrd"),
+                vehicleOrder1 = jsonString(item, "sectOrd1"),
+                arrivalSeconds2 = jsonString(item, "traTime2"),
+                lastStation2 = jsonString(item, "stationNm2"),
+                vehicleNumber2 = jsonString(item, "plainNo2"),
+                vehicleId2 = jsonString(item, "vehId2"),
+                vehicleOrder2 = jsonString(item, "sectOrd2")
             )
         }
     }
@@ -794,7 +838,20 @@ class TransitRepository(
                 direction = xmlTag(block, "adirection"),
                 firstMessage = xmlTag(block, "arrmsg1"),
                 secondMessage = xmlTag(block, "arrmsg2"),
-                fallbackDirection = favorite.direction
+                fallbackDirection = favorite.direction,
+                arrivalSeconds1 = xmlTag(block, "traTime1"),
+                lastStation1 = xmlTag(block, "stationNm1"),
+                nextStation = xmlTag(block, "nxtStn"),
+                section = xmlTag(block, "sectNm"),
+                vehicleNumber1 = xmlTag(block, "plainNo1"),
+                vehicleId1 = xmlTag(block, "vehId1"),
+                stopOrder = xmlTag(block, "staOrd"),
+                vehicleOrder1 = xmlTag(block, "sectOrd1"),
+                arrivalSeconds2 = xmlTag(block, "traTime2"),
+                lastStation2 = xmlTag(block, "stationNm2"),
+                vehicleNumber2 = xmlTag(block, "plainNo2"),
+                vehicleId2 = xmlTag(block, "vehId2"),
+                vehicleOrder2 = xmlTag(block, "sectOrd2")
             )
         }
     }
@@ -805,32 +862,55 @@ class TransitRepository(
         direction: String,
         firstMessage: String,
         secondMessage: String,
-        fallbackDirection: String
-    ): TransitArrival?
-    {
+        fallbackDirection: String,
+        arrivalSeconds1: String = "",
+        lastStation1: String = "",
+        nextStation: String = "",
+        section: String = "",
+        vehicleNumber1: String = "",
+        vehicleId1: String = "",
+        stopOrder: String = "",
+        vehicleOrder1: String = "",
+        arrivalSeconds2: String = "",
+        lastStation2: String = "",
+        vehicleNumber2: String = "",
+        vehicleId2: String = "",
+        vehicleOrder2: String = ""
+    ): TransitArrival? {
         val first = firstMessage.trim()
         val second = secondMessage.trim()
         if (first.isBlank() && second.isBlank()) return null
 
+        val useSecond = first.isBlank()
         val primary = first.ifBlank { second }
-
         val originalRouteName = routeName.trim()
         val abbreviatedRouteName = busRouteAbrv.trim()
-
-        /*
-         * 경기 직행좌석 노선은 서울 버스 API에서
-         * 3500포천, 3100의정부 같은 이름으로 내려올 수 있다.
-         *
-         * 화면에는 약칭을 우선 표시하고, 노선 매칭에는
-         * 원래 노선명과 약칭을 모두 사용한다.
-         */
         val displayRouteName = abbreviatedRouteName
             .ifBlank { originalRouteName }
-
         val matchKeys = listOf(
             originalRouteName,
             abbreviatedRouteName
         ).filter { it.isNotBlank() }
+
+        val seconds = if (useSecond) arrivalSeconds2 else arrivalSeconds1
+        val lastStation = if (useSecond) lastStation2 else lastStation1
+        val vehicleNumber = if (useSecond) vehicleNumber2 else vehicleNumber1
+        val vehicleId = if (useSecond) vehicleId2 else vehicleId1
+        val vehicleOrder = if (useSecond) vehicleOrder2 else vehicleOrder1
+
+        val targetOrder = stopOrder.trim().toIntOrNull()
+            ?.takeIf { it > 0 }
+        val currentOrder = vehicleOrder.trim().toIntOrNull()
+            ?.takeIf { it > 0 }
+        val orderDifference = if (
+            targetOrder != null && currentOrder != null
+        ) {
+            (targetOrder - currentOrder).takeIf { it >= 0 }
+        } else {
+            null
+        }
+        val stops = parseRemainingStops(primary)
+            ?: orderDifference
 
         return TransitArrival(
             routeName = displayRouteName,
@@ -838,9 +918,19 @@ class TransitRepository(
                 fallbackDirection
             },
             firstMessage = primary,
-            secondMessage = if (first.isBlank()) "" else second,
-            remainingStops = parseRemainingStops(primary),
-            matchKeys = matchKeys
+            secondMessage = if (useSecond) "" else second,
+            remainingStops = stops,
+            matchKeys = matchKeys,
+            minutesUntil = roundedArrivalMinutes(
+                seconds.trim().toLongOrNull()
+            ),
+            stopsBefore = stops,
+            lastStationName = cleanArrivalField(lastStation),
+            nextStationName = cleanArrivalField(nextStation),
+            sectionName = cleanArrivalField(section),
+            vehicleLabel = cleanArrivalField(vehicleNumber).ifBlank {
+                cleanArrivalField(vehicleId)
+            }
         )
     }
 
@@ -848,6 +938,18 @@ class TransitRepository(
         return remainingStopsPatterns.firstNotNullOfOrNull { pattern ->
             pattern.find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
         }
+    }
+
+    private fun cleanArrivalField(value: String): String {
+        return value.trim().takeUnless {
+            it.equals("null", ignoreCase = true)
+        }.orEmpty()
+    }
+
+    private fun roundedArrivalMinutes(seconds: Long?): Long? {
+        val value = seconds?.takeIf { it >= 0L }
+            ?: return null
+        return value / 60L + if (value % 60L >= 30L) 1L else 0L
     }
 
     private fun selectBusRoutes(
@@ -996,7 +1098,9 @@ class TransitRepository(
                 direction = direction,
                 firstMessage = formatArrivalSeconds(first.seconds),
                 secondMessage = second?.let { formatArrivalSeconds(it.seconds) }.orEmpty(),
-                remainingStops = first.remainingStops
+                remainingStops = first.remainingStops,
+                minutesUntil = roundedArrivalMinutes(first.seconds),
+                stopsBefore = first.remainingStops
             )
         }
     }
@@ -1079,7 +1183,10 @@ class TransitRepository(
                 direction = direction,
                 firstMessage = first,
                 secondMessage = currentLocation.takeUnless { it == first }.orEmpty(),
-                remainingStops = parseRemainingStops(first)
+                remainingStops = parseRemainingStops(first),
+                minutesUntil = roundedArrivalMinutes(seconds),
+                stopsBefore = parseRemainingStops(first),
+                lastStationName = currentLocation
             )
         }
     }
@@ -1218,24 +1325,41 @@ class TransitRepository(
         return matched
     }
 
+    private data class ParsedScheduleStart(
+        val millis: Long,
+        val hasExplicitTime: Boolean,
+        val endMillis: Long = 0L
+    )
+
     private fun parseScheduleStart(
         item: ScheduleItem,
         today: Calendar
-    ): Long? {
+    ): ParsedScheduleStart? {
         val date = scheduleDatePattern.matchEntire(item.date.trim())
             ?: return null
         val month = date.groupValues[1].toIntOrNull() ?: return null
         val day = date.groupValues[2].toIntOrNull() ?: return null
+        if (month !in 1..12 || day !in 1..31) return null
 
-        val range = scheduleRangePattern.find("${item.title} ${item.sub}")
-        val hour = range?.groupValues?.get(1)?.toIntOrNull() ?: 8
-        val minute = range?.groupValues?.get(2)?.toIntOrNull() ?: 0
-        if (hour !in 0..23 || minute !in 0..59) return null
-        if (range != null) {
-            val endHour = range.groupValues[3].toIntOrNull() ?: return null
-            val endMinute = range.groupValues[4].toIntOrNull() ?: return null
-            if (endHour !in 0..23 || endMinute !in 0..59) return null
+        val text = "${item.title} ${item.sub}"
+        val range = scheduleRangePattern.find(text)
+        val single = if (range == null) {
+            Regex("""(?<!\d)(\d{1,2}):(\d{2})(?!\d)""").find(text)
+        } else {
+            null
         }
+        val time = range ?: single
+        val hour = time?.groupValues?.get(1)?.toIntOrNull() ?: 8
+        val minute = time?.groupValues?.get(2)?.toIntOrNull() ?: 0
+        if (hour !in 0..23 || minute !in 0..59) return null
+
+        val endHour = range?.groupValues?.get(3)?.toIntOrNull()
+        val endMinute = range?.groupValues?.get(4)?.toIntOrNull()
+        if (range != null && (
+                endHour == null || endHour !in 0..23 ||
+                    endMinute == null || endMinute !in 0..59
+            )
+        ) return null
 
         val cutoff = (today.clone() as Calendar).apply {
             add(Calendar.MONTH, -6)
@@ -1245,18 +1369,139 @@ class TransitRepository(
             set(Calendar.MONTH, month - 1)
             set(Calendar.DAY_OF_MONTH, day)
         }
+
         return try {
             if (start.timeInMillis <= cutoff.timeInMillis) {
                 start.add(Calendar.YEAR, 1)
-                // 윤년 날짜가 다음 해에 존재하지 않으면 제외한다.
                 if (start.get(Calendar.DAY_OF_MONTH) != day) return null
             }
             start.set(Calendar.HOUR_OF_DAY, hour)
             start.set(Calendar.MINUTE, minute)
-            start.timeInMillis
+            start.set(Calendar.SECOND, 0)
+            start.set(Calendar.MILLISECOND, 0)
+            val startMillis = start.timeInMillis
+            val endMillis = if (endHour != null && endMinute != null) {
+                (start.clone() as Calendar).apply {
+                    set(Calendar.HOUR_OF_DAY, endHour)
+                    set(Calendar.MINUTE, endMinute)
+                    if (timeInMillis < startMillis) {
+                        add(Calendar.DAY_OF_MONTH, 1)
+                    }
+                }.timeInMillis
+            } else {
+                0L
+            }
+            ParsedScheduleStart(
+                millis = startMillis,
+                hasExplicitTime = time != null,
+                endMillis = endMillis
+            )
         } catch (_: IllegalArgumentException) {
             null
         }
+    }
+
+    private fun favoriteForLeg(
+        leg: TransitLeg,
+        favorites: List<FavoriteTransit>
+    ): FavoriteTransit? {
+        val stopId = leg.stopId.trim()
+        val route = normalizeMatchText(leg.routeName)
+        if (stopId.isBlank() || route.isBlank()) return null
+
+        val candidates = favorites.filter { favorite ->
+            favorite.stopId.trim() == stopId &&
+                normalizeMatchText(favorite.routeName) == route
+        }
+        val direction = normalizeMatchText(leg.direction)
+        return candidates.firstOrNull { favorite ->
+            direction.isNotBlank() &&
+                normalizeMatchText(favorite.direction) == direction
+        } ?: candidates.firstOrNull()
+    }
+
+    private fun resolveTravelMinutes(
+        plan: TransitPlan?,
+        matched: List<FavoriteTransit>
+    ): Int {
+        return plan?.totalMinutes?.takeIf { it > 0 }
+            ?: matched.firstOrNull { it.travelMinutes > 0 }?.travelMinutes
+            ?: DEFAULT_TRAVEL_MINUTES
+    }
+
+    fun trackingStopsFor(
+        briefing: TransitTripBriefing,
+        favorites: List<FavoriteTransit>
+    ): List<FavoriteTransit> {
+        val legs = briefing.plan?.legs.orEmpty()
+        if (legs.isEmpty()) return briefing.matched
+
+        return legs.mapNotNull { leg ->
+            val stopId = leg.stopId.trim()
+            val routeName = leg.routeName.trim()
+            if (stopId.isBlank() || routeName.isBlank()) {
+                return@mapNotNull null
+            }
+            favoriteForLeg(leg, favorites) ?: FavoriteTransit(
+                id = "plan:$stopId:$routeName",
+                label = listOf(leg.stopName.ifBlank { stopId }, routeName)
+                    .joinToString(" · "),
+                provider = TransitProvider.SEOUL_BUS,
+                stopId = stopId,
+                stopName = leg.stopName.trim(),
+                routeName = routeName,
+                direction = leg.direction.trim(),
+                keywords = emptyList(),
+                destination = ""
+            )
+        }.distinctBy { it.id }
+    }
+
+    fun nextScheduleAfter(
+        schedule: List<ScheduleItem>,
+        afterMillis: Long,
+        now: Long = System.currentTimeMillis()
+    ): TransitNextSchedule? {
+        val today = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val windowMillis = 7L * 24L * 60L * 60L * 1000L
+        val endMillis = if (now > Long.MAX_VALUE - windowMillis) {
+            Long.MAX_VALUE
+        } else {
+            now + windowMillis
+        }
+
+        val next = schedule.asSequence()
+            .mapNotNull { item ->
+                val parsed = parseScheduleStart(item, today)
+                    ?: return@mapNotNull null
+                if (parsed.millis <= afterMillis ||
+                    parsed.millis > endMillis
+                ) {
+                    return@mapNotNull null
+                }
+                item to parsed
+            }
+            .minByOrNull { (_, parsed) -> parsed.millis }
+            ?: return null
+
+        val (item, parsed) = next
+        val date = Date(parsed.millis)
+        return TransitNextSchedule(
+            millis = parsed.millis,
+            dateLabel = item.date.ifBlank {
+                SimpleDateFormat("M/d (E)", Locale.KOREAN).format(date)
+            },
+            title = item.title,
+            timeLabel = SimpleDateFormat("HH:mm", Locale.KOREA).format(date),
+            memo = item.sub,
+            hasExplicitTime = parsed.hasExplicitTime
+        )
     }
 
     fun buildScheduleBriefings(
@@ -1271,19 +1516,34 @@ class TransitRepository(
             set(Calendar.MILLISECOND, 0)
         }
         val endMillis = today.timeInMillis + 48L * 60L * 60L * 1000L
+        val savedFavorites = favorites.value
 
         return schedule.asSequence()
             .mapNotNull { item ->
-                val start = parseScheduleStart(item, today)
+                val parsed = parseScheduleStart(item, today)
                     ?: return@mapNotNull null
+                val start = parsed.millis
                 if (start <= now || start > endMillis) {
                     return@mapNotNull null
                 }
-                val matched = matchFavoriteTexts(
-                    listOf("${item.title} ${item.sub}")
-                )
-                if (matched.isEmpty()) return@mapNotNull null
 
+                val plan = item.transit
+                val legs = plan?.legs.orEmpty()
+                val matched = if (legs.isNotEmpty()) {
+                    legs.mapNotNull { leg ->
+                        favoriteForLeg(leg, savedFavorites)
+                    }.distinctBy { it.id }
+                } else {
+                    matchFavoriteTexts(
+                        listOf("${item.title} ${item.sub}")
+                    )
+                }
+                if (legs.isEmpty() && matched.isEmpty()) {
+                    return@mapNotNull null
+                }
+
+                val travel = resolveTravelMinutes(plan, matched)
+                val depart = start - travel * 60_000L
                 val hash = "${item.date}|${item.title}|${item.sub}".hashCode()
                 TransitTripBriefing(
                     eventId = -kotlin.math.abs(hash.toLong()) - 1L,
@@ -1292,7 +1552,13 @@ class TransitRepository(
                     eventLocation = "",
                     minutesUntilStart = (start - now) / 60_000L,
                     matched = matched,
-                    subtitle = item.sub
+                    subtitle = item.sub,
+                    eventEndMillis = parsed.endMillis,
+                    hasExplicitTime = parsed.hasExplicitTime,
+                    plan = plan,
+                    travelMinutes = travel,
+                    departMillis = depart,
+                    minutesUntilDeparture = (depart - now) / 60_000L
                 )
             }
             .sortedBy { it.eventStartMillis }
@@ -1318,13 +1584,21 @@ class TransitRepository(
                 if (matched.isEmpty()) {
                     null
                 } else {
+                    val travel = resolveTravelMinutes(null, matched)
+                    val depart = event.beginMillis - travel * 60_000L
                     TransitTripBriefing(
                         eventId = event.id,
                         eventTitle = event.title,
                         eventStartMillis = event.beginMillis,
                         eventLocation = event.location,
                         minutesUntilStart = (event.beginMillis - now) / 60_000L,
-                        matched = matched
+                        matched = matched,
+                        eventEndMillis = event.endMillis,
+                        hasExplicitTime = true,
+                        plan = null,
+                        travelMinutes = travel,
+                        departMillis = depart,
+                        minutesUntilDeparture = (depart - now) / 60_000L
                     )
                 }
             }

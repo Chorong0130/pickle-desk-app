@@ -20,10 +20,29 @@ data class MoneyItem(
     val value: String = ""
 )
 
+data class TransitLeg(
+    val routeName: String = "",
+    val stopId: String = "",
+    val stopName: String = "",
+    val direction: String = ""
+)
+
+data class TransitPlan(
+    val walkMinutes: Int = 0,
+    val rideMinutes: Int = 0,
+    val transferMinutes: Int = 0,
+    val bufferMinutes: Int = 0,
+    val legs: List<TransitLeg> = emptyList()
+) {
+    val totalMinutes: Int get() = walkMinutes + rideMinutes + transferMinutes + bufferMinutes
+    val hasBreakdown: Boolean get() = totalMinutes > 0
+}
+
 data class ScheduleItem(
     val date: String = "",
     val title: String = "",
-    val sub: String = ""
+    val sub: String = "",
+    val transit: TransitPlan? = null
 )
 
 data class ChecklistItem(
@@ -101,6 +120,46 @@ sealed interface WeatherState {
 object StatusParser {
 
     private const val TAG = "StatusParser"
+
+    private fun parseScheduleTransit(
+        item: JSONObject
+    ): TransitPlan? {
+        return try {
+            val transit = item.optJSONObject("transit")
+                ?: return null
+            val array = transit.optJSONArray("legs")
+            val legs = mutableListOf<TransitLeg>()
+
+            if (array != null) {
+                for (index in 0 until array.length()) {
+                    val leg = array.optJSONObject(index)
+                        ?: continue
+                    legs.add(
+                        TransitLeg(
+                            routeName = leg.safeString("routeName"),
+                            stopId = leg.safeString("stopId"),
+                            stopName = leg.safeString("stopName"),
+                            direction = leg.safeString("direction")
+                        )
+                    )
+                }
+            }
+
+            TransitPlan(
+                walkMinutes = transit.optInt("walkMinutes", 0)
+                    .coerceAtLeast(0),
+                rideMinutes = transit.optInt("rideMinutes", 0)
+                    .coerceAtLeast(0),
+                transferMinutes = transit.optInt("transferMinutes", 0)
+                    .coerceAtLeast(0),
+                bufferMinutes = transit.optInt("bufferMinutes", 0)
+                    .coerceAtLeast(0),
+                legs = legs
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun JSONObject.safeString(
         key: String,
@@ -216,7 +275,8 @@ object StatusParser {
                 ScheduleItem(
                     date = it.safeString("date"),
                     title = it.safeString("title"),
-                    sub = it.safeString("sub")
+                    sub = it.safeString("sub"),
+                    transit = parseScheduleTransit(it)
                 )
             },
 

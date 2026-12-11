@@ -41,7 +41,21 @@
     {
       "date": "1/5 화",
       "title": "정기 점검 (10:00~11:00)",
-      "sub": "홈서버와 앱 업데이트"
+      "sub": "홈서버와 앱 업데이트",
+      "transit": {
+        "walkMinutes": 10,
+        "rideMinutes": 35,
+        "transferMinutes": 5,
+        "bufferMinutes": 10,
+        "legs": [
+          {
+            "routeName": "간선버스",
+            "stopId": "00000",
+            "stopName": "출발 정류장",
+            "direction": "목적지 방면"
+          }
+        ]
+      }
     },
     {
       "date": "1/12 화",
