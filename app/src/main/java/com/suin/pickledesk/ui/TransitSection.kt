@@ -313,10 +313,10 @@ private fun transitBreakdownText(briefing: TransitTripBriefing): String {
     if (plan != null && plan.hasBreakdown) {
         return buildList {
             add("총 ${plan.totalMinutes}분")
-            if (plan.walkMinutes > 0) add("도보 ${plan.walkMinutes}")
-            if (plan.transferMinutes > 0) add("환승 ${plan.transferMinutes}")
-            if (plan.rideMinutes > 0) add("탑승 ${plan.rideMinutes}")
-            if (plan.bufferMinutes > 0) add("여유 ${plan.bufferMinutes}")
+            if (plan.walkMinutes > 0) add("도보 ${plan.walkMinutes}분")
+            if (plan.transferMinutes > 0) add("환승 ${plan.transferMinutes}분")
+            if (plan.rideMinutes > 0) add("탑승 ${plan.rideMinutes}분")
+            if (plan.bufferMinutes > 0) add("여유 ${plan.bufferMinutes}분")
         }.joinToString(" · ")
     }
     val source = if (briefing.matched.any { it.travelMinutes > 0 }) {

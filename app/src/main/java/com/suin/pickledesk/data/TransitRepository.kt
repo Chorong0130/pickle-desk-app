@@ -1436,12 +1436,14 @@ class TransitRepository(
         val legs = briefing.plan?.legs.orEmpty()
         if (legs.isEmpty()) return briefing.matched
 
-        return legs.mapNotNull { leg ->
-            val stopId = leg.stopId.trim()
-            val routeName = leg.routeName.trim()
-            if (stopId.isBlank() || routeName.isBlank()) {
-                return@mapNotNull null
-            }
+        val leg = legs.firstOrNull {
+            it.stopId.isNotBlank() && it.routeName.isNotBlank()
+        } ?: return emptyList()
+
+        val stopId = leg.stopId.trim()
+        val routeName = leg.routeName.trim()
+
+        return listOf(
             favoriteForLeg(leg, favorites) ?: FavoriteTransit(
                 id = "plan:$stopId:$routeName",
                 label = listOf(leg.stopName.ifBlank { stopId }, routeName)
@@ -1454,7 +1456,7 @@ class TransitRepository(
                 keywords = emptyList(),
                 destination = ""
             )
-        }.distinctBy { it.id }
+        ).distinctBy { it.id }
     }
 
     fun nextScheduleAfter(
