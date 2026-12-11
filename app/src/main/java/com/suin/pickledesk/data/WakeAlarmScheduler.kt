@@ -222,7 +222,8 @@ object WakeAlarmScheduler {
             canScheduleExactAlarms(app)
 
           if (current.fallback == !exact) {
-            return current
+            // APK 재설치 등으로 OS 알람 예약이 유실됐을 수 있으므로 재등록한다.
+            return register(app, current)
           }
 
           return register(app, current)

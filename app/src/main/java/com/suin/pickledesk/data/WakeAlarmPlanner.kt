@@ -33,7 +33,8 @@ object WakeAlarmPlanner {
     prefs: Prefs,
     calendar: CalendarSnapshot?,
     schedule: List<ScheduleItem>,
-    now: Long = System.currentTimeMillis()
+    now: Long = System.currentTimeMillis(),
+    prepMinutes: Int = WakeAlarmScheduler.PREPARE_MINUTES
   ): Candidate? {
     val repository = TransitRepository(context, prefs)
 
@@ -67,7 +68,8 @@ object WakeAlarmPlanner {
       .mapNotNull { briefing ->
         val trigger = runCatching {
           WakeAlarmScheduler.calculateWakeMillis(
-            briefing.departMillis
+            briefing.departMillis,
+            prepMinutes
           )
         }.getOrNull() ?: return@mapNotNull null
 
@@ -111,7 +113,19 @@ object WakeAlarmPlanner {
       return WakeAlarmScheduler.getState(app)
     }
 
-    val candidate = pick(app, prefs, calendar, schedule, now)
+    val pending = WakeAlarmScheduler.getState(app)
+    if (
+      pending.phase == WakeAlarmScheduler.Phase.SCHEDULED &&
+      pending.triggerMillis > now &&
+      pending.triggerMillis <= now + 120_000L
+    ) {
+      return pending
+    }
+
+    val candidate = pick(
+      app, prefs, calendar, schedule, now,
+      settings.prepMinutes.coerceIn(1, 240)
+    )
 
     if (candidate != null) {
       return WakeAlarmScheduler.schedule(
