@@ -1,0 +1,104 @@
+{
+  "updated_label": "12/10 19:00",
+  "updated_at": "2026-12-10T19:00:00+09:00",
+  "hero_status": "오늘도 정상 운영 중",
+  "ddays": [
+    {
+      "label": "새해",
+      "sub": "새로운 한 해의 시작",
+      "date": "2027-01-01"
+    },
+    {
+      "label": "프로젝트 마감",
+      "sub": "개인 프로젝트 완료 목표",
+      "date": "2027-02-15"
+    },
+    {
+      "label": "봄맞이",
+      "sub": "새로운 계절 준비",
+      "date": "2027-03-01"
+    }
+  ],
+  "watches": [
+    {
+      "name": "이메일 확인",
+      "desc": "새로운 메일 및 중요 공지 확인",
+      "freq": "매일"
+    },
+    {
+      "name": "서버 상태 확인",
+      "desc": "홈서버 및 외부 접속 상태 점검",
+      "freq": "매일"
+    },
+    {
+      "name": "데이터 백업",
+      "desc": "중요 파일 및 설정 백업",
+      "freq": "매주"
+    }
+  ],
+  "money": [
+    {
+      "label": "이번 달 생활비",
+      "value": "300,000원"
+    },
+    {
+      "label": "비상금",
+      "value": "500,000원"
+    },
+    {
+      "label": "저축 목표",
+      "value": "1,000,000원"
+    }
+  ],
+  "schedule": [
+    {
+      "date": "2026-12-15",
+      "title": "정기 일정 확인",
+      "sub": "다가오는 일정과 할 일 정리"
+    },
+    {
+      "date": "2026-12-20",
+      "title": "홈서버 점검",
+      "sub": "시스템 상태 및 데이터 백업 확인"
+    },
+    {
+      "date": "2026-12-31",
+      "title": "연말 정리",
+      "sub": "한 해의 기록 및 다음 목표 정리"
+    }
+  ],
+  "checklist": [
+    {
+      "key": "desk_chk_example1",
+      "title": "오늘의 일정 확인",
+      "sub": "캘린더와 예정된 일정 확인",
+      "checked": false
+    },
+    {
+      "key": "desk_chk_example2",
+      "title": "이메일 확인",
+      "sub": "읽지 않은 중요 이메일 확인",
+      "checked": false
+    },
+    {
+      "key": "desk_chk_example3",
+      "title": "홈서버 상태 점검",
+      "sub": "서버 연결 및 데이터 동기화 확인",
+      "checked": true
+    }
+  ],
+  "music": [
+    {
+      "title": "오늘의 플레이리스트",
+      "artist": "다양한 아티스트",
+      "cover": "",
+      "spotify_url": "https://open.spotify.com/"
+    },
+    {
+      "title": "집중을 위한 음악",
+      "artist": "다양한 아티스트",
+      "cover": "",
+      "spotify_url": "https://open.spotify.com/"
+    }
+  ]
+}

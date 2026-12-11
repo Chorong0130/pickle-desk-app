@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 예시 앨범 커버 1 (저작권 없는 자체 제작 플레이스홀더) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="300dp"
+    android:height="300dp"
+    android:viewportWidth="300"
+    android:viewportHeight="300">
+
+    <path android:pathData="M0,0h300v300h-300z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="300"
+                android:endY="300">
+                <item android:offset="0" android:color="#1B2434" />
+                <item android:offset="1" android:color="#3D5578" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path
+        android:fillColor="#7FA6D9"
+        android:pathData="M150,150m-96,0a96,96 0,1 1,192 0a96,96 0,1 1,-192 0" />
+
+    <path
+        android:fillColor="#1B2434"
+        android:pathData="M150,150m-78,0a78,78 0,1 1,156 0a78,78 0,1 1,-156 0" />
+
+    <path
+        android:fillColor="#EAF1FA"
+        android:pathData="M122,196a18,14 0 1,0 36,0a18,14 0 1,0 -36,0z" />
+
+    <path
+        android:fillColor="#EAF1FA"
+        android:pathData="M170,178a18,14 0 1,0 36,0a18,14 0 1,0 -36,0z" />
+
+    <path
+        android:fillColor="#EAF1FA"
+        android:pathData="M152,96h10v100h-10z" />
+
+    <path
+        android:fillColor="#EAF1FA"
+        android:pathData="M200,78h10v100h-10z" />
+
+    <path
+        android:fillColor="#EAF1FA"
+        android:pathData="M152,78h58v16h-58z" />
+</vector>

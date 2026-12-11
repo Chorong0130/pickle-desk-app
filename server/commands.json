@@ -1,0 +1,45 @@
+{
+  "commands": {
+    "pc_info": {
+      "description": "PC 이름·운영체제·전체 및 가용 메모리 요약",
+      "argv": [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_OperatingSystem | Select-Object CSName, Caption, Version, OSArchitecture, @{Name='TotalMemoryMB';Expression={[math]::Round($_.TotalVisibleMemorySize / 1024, 2)}}, @{Name='FreeMemoryMB';Expression={[math]::Round($_.FreePhysicalMemory / 1024, 2)}}, LastBootUpTime | Format-List"
+      ],
+      "timeout": 20
+    },
+    "disk_free": {
+      "description": "드라이브별 전체 용량·사용 공간·여유 공간 조회",
+      "argv": [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-CimInstance Win32_LogicalDisk | Where-Object { $_.DriveType -eq 3 -or $_.DriveType -eq 2 } | Select-Object DeviceID, VolumeName, FileSystem, @{Name='TotalGB';Expression={[math]::Round($_.Size / 1GB, 2)}}, @{Name='UsedGB';Expression={[math]::Round(($_.Size - $_.FreeSpace) / 1GB, 2)}}, @{Name='FreeGB';Expression={[math]::Round($_.FreeSpace / 1GB, 2)}} | Format-Table -AutoSize"
+      ],
+      "timeout": 15
+    },
+    "adb_devices": {
+      "description": "ADB에 연결된 안드로이드 기기 및 연결 상태 조회",
+      "argv": [
+        "adb",
+        "devices"
+      ],
+      "timeout": 10
+    },
+    "network": {
+      "description": "네트워크 인터페이스·IP 주소·게이트웨이·DNS 설정 조회",
+      "argv": [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-NetIPConfiguration | Select-Object InterfaceAlias, InterfaceIndex, @{Name='IPv4Address';Expression={$_.IPv4Address.IPAddress -join ', '}}, @{Name='IPv6Address';Expression={$_.IPv6Address.IPAddress -join ', '}}, @{Name='Gateway';Expression={$_.IPv4DefaultGateway.NextHop -join ', '}}, @{Name='DNSServer';Expression={$_.DNSServer.ServerAddresses -join ', '}} | Format-List"
+      ],
+      "timeout": 15
+    }
+  }
+}

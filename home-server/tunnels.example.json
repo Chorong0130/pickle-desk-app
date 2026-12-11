@@ -1,0 +1,44 @@
+{
+  "note": "이 파일은 형식 예시입니다. 실제 주소·토픽·폴더 경로는 각자 환경에서 채우고, 실제 파일 이름은 tunnels.json 으로 두세요(.gitignore 로 제외됨).",
+  "ntfy": {
+    "server": "https://ntfy.sh",
+    "topic_rule": "토픽 이름은 추측 불가능한 임의 문자열로 정합니다. 예) pickle_tun_<pc이름>_<32자리 hex>",
+    "subscribe": "curl -s \"https://ntfy.sh/<topic>/json?poll=1&since=all\""
+  },
+  "machines": {
+    "desktop": {
+      "host": "DESKTOP-EXAMPLE",
+      "os": "Windows 10 Pro",
+      "port": 8787,
+      "url": "https://example-words-here.trycloudflare.com",
+      "url_verified_at": "2027-01-01T09:00:00+09:00",
+      "lan_url": "http://192.168.0.10:8787",
+      "folder": "C:\\Users\\<사용자>\\pickle-home-server",
+      "ntfy_topic": "pickle_tun_desktop_<임의의 32자리 hex>",
+      "ntfy_poll_url": "https://ntfy.sh/pickle_tun_desktop_<임의의 32자리 hex>/json?poll=1&since=all",
+      "startup_entry": "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\pickle-home-server.vbs",
+      "files": {
+        "launcher_ps1": "C:\\Users\\<사용자>\\pickle-home-server\\start-hidden.ps1",
+        "topic_config": "C:\\Users\\<사용자>\\pickle-home-server\\tunnel-alert.json",
+        "tunnel_log": "C:\\Users\\<사용자>\\pickle-home-server\\tunnel.log",
+        "current_url": "C:\\Users\\<사용자>\\pickle-home-server\\tunnel-url.txt"
+      }
+    }
+  },
+  "operations": {
+    "manual_start": "start-hidden.vbs 더블클릭 (이미 떠 있으면 현재 주소만 확인)",
+    "manual_stop": "작업 관리자에서 pythonw.exe(server.py)와 cloudflared.exe 종료",
+    "self_test": "start-hidden.ps1 -Port 8790 -MetricsPort 20299 -NtfyTopic <테스트 토픽>",
+    "token": "API 토큰은 config.json 에만 두고 ntfy 로 보내지 않습니다."
+  },
+  "app_fallback": {
+    "note": "ServerResolver.kt 의 서버 주소 탐색 순서",
+    "order": [
+      "설정 화면에서 저장한 HTTPS 주소(내장 기본값과 다를 때만)",
+      "LAN 주소(local.properties DESK_LAN_URL)",
+      "빌드에 주입된 기본 주소(local.properties DESK_SERVER_URL)",
+      "30분 이내 성공한 base 주소 캐시",
+      "ntfy 토픽 최신 메시지의 url 파싱"
+    ]
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "phone_at_home": false,
+  "updated_label": "01/01 09:00",
+  "updated_at": "2027-01-01T09:00:00+09:00",
+  "hero_status": "예시 데이터로 동작 중",
+  "ddays": [
+    {
+      "label": "새해",
+      "sub": "1/1 (금)",
+      "date": "2027-01-01"
+    },
+    {
+      "label": "프로젝트 마감",
+      "sub": "2/15 (월)",
+      "date": "2027-02-15"
+    }
+  ],
+  "watches": [
+    {
+      "name": "메일 확인",
+      "desc": "새 메일과 중요 공지 확인",
+      "freq": "매일 09:00"
+    },
+    {
+      "name": "서버 상태 점검",
+      "desc": "홈서버·터널 연결 확인",
+      "freq": "매일 18:00"
+    }
+  ],
+  "money": [
+    {
+      "label": "이번 달 생활비",
+      "value": "300,000원"
+    },
+    {
+      "label": "저축 목표",
+      "value": "1,000,000원"
+    }
+  ],
+  "schedule": [
+    {
+      "date": "1/5 화",
+      "title": "정기 점검 (10:00~11:00)",
+      "sub": "홈서버와 앱 업데이트"
+    },
+    {
+      "date": "1/12 화",
+      "title": "데이터 백업",
+      "sub": "status.json 과 설정 파일 보관"
+    }
+  ],
+  "checklist": [
+    {
+      "key": "desk_chk_example1",
+      "title": "오늘 일정 확인",
+      "sub": "캘린더와 예정된 일정 확인"
+    },
+    {
+      "key": "desk_chk_example2",
+      "title": "서버 연결 확인",
+      "sub": "홈서버 /health 응답 확인"
+    }
+  ],
+  "music": [
+    {
+      "title": "내 플레이리스트",
+      "artist": "좋아하는 아티스트",
+      "cover": "cover_1",
+      "spotify_url": "https://open.spotify.com/"
+    },
+    {
+      "title": "집중용 플레이리스트",
+      "artist": "좋아하는 아티스트",
+      "cover": "cover_2",
+      "spotify_url": "https://open.spotify.com/"
+    }
+  ]
+}

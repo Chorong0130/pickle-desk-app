@@ -1,0 +1,56 @@
+# ============================================================================
+# 피클 관제탑 · 로컬 설정 예시
+#
+# 이 파일을 같은 폴더에 "local.properties" 라는 이름으로 복사한 뒤 값을 채우세요.
+# (local.properties 는 .gitignore 로 제외되어 GitHub 에 올라가지 않습니다.)
+#
+#   cp local.properties.example local.properties
+#
+# 값이 비어 있어도 앱은 빌드되고 실행됩니다. 그 경우 앱은 "설정 안 됨" 상태로
+# 동작하며, 설정 화면에서 입력한 주소·키가 우선합니다.
+# ============================================================================
+
+# --- Android SDK ------------------------------------------------------------
+# Android Studio 를 쓰면 자동으로 채워집니다. CLI 로 빌드할 때만 직접 지정합니다.
+# sdk.dir=/path/to/Android/Sdk
+
+# --- 홈서버 주소 -------------------------------------------------------------
+# 관제탑이 status.json 을 당겨올 기본 HTTPS 주소. Cloudflare Tunnel 주소를 넣습니다.
+# 예) https://example-tunnel-name.trycloudflare.com
+DESK_SERVER_URL=
+
+# 집 PC 의 LAN 주소(선택). 같은 와이파이에 있을 때 터널보다 빠르게 붙습니다.
+# 이 값의 호스트만 평문 HTTP 예외로 network_security_config.xml 에 자동 등록됩니다.
+# 예) http://192.168.0.10:8787
+DESK_LAN_URL=
+
+# 홈서버 API 토큰(선택). 서버의 config.json api_token 과 같은 값입니다.
+# 비워 두면 앱은 토큰 없이 읽기만 합니다.
+DESK_API_TOKEN=
+
+# --- 터널 주소 자동 탐색(선택) ----------------------------------------------
+# 홈서버가 새 터널 주소를 ntfy.sh 비공개 토픽으로 보고할 때 쓰는 값입니다.
+# 앱은 이 토픽의 최신 메시지에서 trycloudflare 주소를 뽑아 폴백으로 씁니다.
+# 예) DESK_NTFY_TOPIC=pickle_tun_my_pc_0123456789abcdef
+DESK_NTFY_TOPIC=
+
+# ntfy 메시지 중 어느 PC 의 보고를 우선할지 정하는 호스트 이름(선택).
+# 예) DESK_NTFY_HOST=DESKTOP-ABC1234
+DESK_NTFY_HOST=
+
+# --- 대중교통 API 키 ---------------------------------------------------------
+# 공공데이터포털(data.go.kr) 인증키 — TAGO 버스 도착정보 + 서울 버스(ws.bus.go.kr)
+PUBLIC_DATA_API_KEY=
+
+# 서울 열린데이터광장 실시간 지하철 인증키(swopenapi.seoul.go.kr)
+SEOUL_SUBWAY_API_KEY=
+
+# --- Spotify -----------------------------------------------------------------
+# Spotify Developer Dashboard 에서 만든 앱의 Client ID (Client Secret 은 쓰지 않음)
+# Redirect URI: pickledesk://spotify-callback
+SPOTIFY_CLIENT_ID=
+
+# --- 날씨 좌표 ---------------------------------------------------------------
+# Open-Meteo 에 물어볼 위도·경도. 비우면 서울시청(37.5665, 126.9780).
+DESK_WEATHER_LAT=
+DESK_WEATHER_LON=

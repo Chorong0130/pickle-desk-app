@@ -1,0 +1,256 @@
+package com.suin.pickledesk.data
+
+import android.util.Log
+import org.json.JSONObject
+
+data class DDayItem(
+    val label: String = "",
+    val sub: String = "",
+    val date: String = ""
+)
+
+data class WatchItem(
+    val name: String = "",
+    val desc: String = "",
+    val freq: String = ""
+)
+
+data class MoneyItem(
+    val label: String = "",
+    val value: String = ""
+)
+
+data class ScheduleItem(
+    val date: String = "",
+    val title: String = "",
+    val sub: String = ""
+)
+
+data class ChecklistItem(
+    val key: String = "",
+    val title: String = "",
+    val sub: String = ""
+)
+
+data class MusicItem(
+    val title: String = "",
+    val artist: String = "",
+    val cover: String = "cover_1",
+    val spotifyUrl: String = ""
+)
+
+data class StatusData(
+    val updatedLabel: String = "",
+    val updatedAt: String = "",
+    val heroStatus: String = "",
+    val ddays: List<DDayItem> = emptyList(),
+    val watches: List<WatchItem> = emptyList(),
+    val money: List<MoneyItem> = emptyList(),
+    val schedule: List<ScheduleItem> = emptyList(),
+    val checklist: List<ChecklistItem> = emptyList(),
+    val music: List<MusicItem> = emptyList(),
+    val phoneAtHome: Boolean? = null
+)
+
+enum class DataSource {
+    REMOTE,
+    CACHE,
+    BUILT_IN
+}
+
+data class StatusSnapshot(
+    val data: StatusData,
+    val source: DataSource,
+    val fetchedAt: Long = 0L
+)
+
+data class WeatherPeriod(
+    val hour: Int,
+    val label: String,
+    val temperature: Double,
+    val weatherCode: Int,
+    val precipitationProbability: Int
+)
+
+data class WeatherData(
+    val temperature: Double,
+    val humidity: Int,
+    val weatherCode: Int,
+    val fetchedAt: Long = System.currentTimeMillis(),
+    val tempMax: Double,
+    val tempMin: Double,
+    val precipitationProbability: Int,
+    val dailyWeatherCode: Int,
+    val umbrellaNeeded: Boolean,
+    val morning: WeatherPeriod? = null,
+    val afternoon: WeatherPeriod? = null,
+    val evening: WeatherPeriod? = null,
+    val periods: List<WeatherPeriod> = emptyList()
+)
+
+sealed interface WeatherState {
+    data object Loading : WeatherState
+
+    data object Error : WeatherState
+
+    data class Success(
+        val data: WeatherData
+    ) : WeatherState
+}
+
+object StatusParser {
+
+    private const val TAG = "StatusParser"
+
+    private fun JSONObject.safeString(
+        key: String,
+        default: String = ""
+    ): String {
+        return try {
+            if (isNull(key)) {
+                default
+            } else {
+                val value = opt(key)
+
+                if (value is String) {
+                    value
+                } else {
+                    default
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Invalid field: $key", e)
+            default
+        }
+    }
+
+    private fun <T> JSONObject.safeList(
+        key: String,
+        fallback: List<T>,
+        mapper: (JSONObject) -> T
+    ): List<T> {
+        val array = optJSONArray(key) ?: return fallback
+
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index)
+
+                if (item == null) {
+                    Log.w(TAG, "Invalid item: $key[$index]")
+                    continue
+                }
+
+                try {
+                    add(mapper(item))
+                } catch (e: Exception) {
+                    Log.w(
+                        TAG,
+                        "Failed to parse $key[$index]",
+                        e
+                    )
+                }
+            }
+        }
+    }
+
+    fun parse(
+        raw: String,
+        defaults: StatusData = StatusData()
+    ): StatusData {
+        val root = JSONObject(raw)
+
+        return StatusData(
+            updatedLabel = root.safeString(
+                "updated_label",
+                defaults.updatedLabel
+            ),
+
+            updatedAt = root.safeString(
+                "updated_at",
+                defaults.updatedAt
+            ),
+
+            phoneAtHome = root.opt("phone_at_home") as? Boolean,
+
+            heroStatus = root.safeString(
+                "hero_status",
+                defaults.heroStatus
+            ),
+
+            ddays = root.safeList(
+                "ddays",
+                defaults.ddays
+            ) {
+                DDayItem(
+                    label = it.safeString("label"),
+                    sub = it.safeString("sub"),
+                    date = it.safeString("date")
+                )
+            },
+
+            watches = root.safeList(
+                "watches",
+                defaults.watches
+            ) {
+                WatchItem(
+                    name = it.safeString("name"),
+                    desc = it.safeString("desc"),
+                    freq = it.safeString("freq")
+                )
+            },
+
+            money = root.safeList(
+                "money",
+                defaults.money
+            ) {
+                MoneyItem(
+                    label = it.safeString("label"),
+                    value = it.safeString("value")
+                )
+            },
+
+            schedule = root.safeList(
+                "schedule",
+                defaults.schedule
+            ) {
+                ScheduleItem(
+                    date = it.safeString("date"),
+                    title = it.safeString("title"),
+                    sub = it.safeString("sub")
+                )
+            },
+
+            checklist = root.safeList(
+                "checklist",
+                defaults.checklist
+            ) {
+                ChecklistItem(
+                    key = it.safeString("key"),
+                    title = it.safeString("title"),
+                    sub = it.safeString("sub")
+                )
+            }.filter {
+                it.key.isNotBlank()
+            }.distinctBy {
+                it.key
+            },
+
+            music = root.safeList(
+                "music",
+                defaults.music
+            ) {
+                MusicItem(
+                    title = it.safeString("title"),
+                    artist = it.safeString("artist"),
+                    cover = it.safeString(
+                        "cover",
+                        "cover_1"
+                    ),
+                    spotifyUrl = it.safeString(
+                        "spotify_url"
+                    )
+                )
+            }
+        )
+    }
+}

@@ -1,0 +1,76 @@
+# ---------------------------------------------------------------------------
+# 개인 설정·비밀값 (절대 커밋 금지)
+# 이 파일들에 주소·토큰·API 키·개인 데이터가 들어갑니다.
+# 예시는 local.properties.example / server/.env.example / home-server/tunnels.example.json
+# ---------------------------------------------------------------------------
+local.properties
+.env
+.env.*
+!.env.example
+
+# 홈서버 런타임: 토큰·실제 데이터·터널 기록
+server/config.json
+server/.env
+server/data/status.json
+server/data/*.tmp
+server/data/*.bak
+
+# 실제 관제탑 데이터(잔고·일정). 예시는 status.example.json
+status.json
+
+# 홈서버 자동화 기록
+home-server/tunnels.json
+home-server/tunnel-alert.json
+home-server/tunnel-url.txt
+home-server/tunnel-report.json
+home-server/*.log
+
+# ---------------------------------------------------------------------------
+# Gradle
+# ---------------------------------------------------------------------------
+.gradle/
+**/build/
+.kotlin/
+
+# ---------------------------------------------------------------------------
+# Android Studio
+# ---------------------------------------------------------------------------
+.idea/
+*.iml
+*.ipr
+*.iws
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 생성된 Android 패키지
+*.apk
+*.aab
+*.ap_
+
+# 서명 파일
+*.jks
+*.keystore
+keystore.properties
+
+# Gradle wrapper 바이너리
+gradle/wrapper/gradle-wrapper.jar
+
+# 운영체제
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# 로그·임시 파일
+*.log
+*.tmp
+*.bak
+*~
+
+# Python
+__pycache__/
+*.pyc
+
+# 임시 작업 폴더
+downloads/
+tmp/

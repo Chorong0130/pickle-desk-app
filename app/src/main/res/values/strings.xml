@@ -1,0 +1,552 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Application -->
+    <string name="app_name">피클 관제탑</string>
+    <string name="hero_brand">PICKLE DESK / 피클 관제탑</string>
+    <string name="default_hero_status">피클 관제탑 가동 중</string>
+
+    <!-- Common -->
+    <string name="empty_data">등록된 데이터가 없습니다.</string>
+    <string name="value_unknown">—</string>
+
+    <!-- Data sources -->
+    <string name="source_remote">REMOTE</string>
+    <string name="source_cache">CACHE</string>
+    <string name="source_builtin">BUILT-IN</string>
+
+    <!-- Refresh -->
+    <string name="refreshing">갱신 중</string>
+    <string name="refresh_never">원격 갱신 기록 없음</string>
+    <string name="last_refresh_format">마지막 갱신: %1$s</string>
+    <string name="published_format">데이터 기준: %1$s</string>
+
+    <!-- D-Day -->
+    <string name="dday_unknown">D-?</string>
+    <string name="dday_today">D-DAY</string>
+    <string name="dday_future">D-%1$d</string>
+    <string name="dday_past">D+%1$d</string>
+    <string name="dday_unregistered">미등록 일정</string>
+    <string name="dday_no_date">날짜 미설정</string>
+
+    <!-- Weather -->
+    <string name="weather_title">오늘 날씨</string>
+    <string name="weather_provider">OPEN-METEO</string>
+    <string name="weather_loading">날씨 불러오는 중…</string>
+    <string name="weather_error">날씨 불러오기 실패</string>
+    <string name="weather_temperature">%1$.1f°C</string>
+    <string name="weather_humidity">습도 %1$d%%</string>
+
+    <string name="weather_clear">맑음</string>
+    <string name="weather_partly_cloudy">구름 조금</string>
+    <string name="weather_cloudy">구름 많음</string>
+    <string name="weather_fog">안개</string>
+    <string name="weather_drizzle">이슬비</string>
+    <string name="weather_rain">비</string>
+    <string name="weather_snow">눈</string>
+    <string name="weather_shower">소나기</string>
+    <string name="weather_thunder">뇌우</string>
+    <string name="weather_unknown">알 수 없는 날씨</string>
+
+    <!-- Music -->
+    <string name="music_title">최애곡</string>
+    <string name="music_unregistered">등록되지 않은 곡</string>
+    <string name="music_cover">앨범 커버</string>
+
+    <string name="spotify_open">Spotify 열기</string>
+    <string name="spotify_invalid_url">유효한 Spotify 주소가 아닙니다.</string>
+    <string name="spotify_no_handler">Spotify 또는 웹 브라우저가 설치되어 있지 않습니다.</string>
+
+    <!-- Now playing -->
+    <string name="now_playing_title">지금 재생 중</string>
+    <string name="now_playing_badge_local">LOCAL</string>
+    <string name="now_playing_badge_spotify">SPOTIFY</string>
+    <string name="now_playing_state_playing">재생 중</string>
+    <string name="now_playing_state_recent">최근 재생</string>
+    <string name="now_playing_state_paused">일시정지</string>
+    <string name="now_playing_empty">재생 중인 곡이 없습니다.</string>
+    <string name="now_playing_empty_hint">알림 접근 권한을 허용하거나 Spotify를 연결하면 실시간으로 표시됩니다.</string>
+    <string name="now_playing_no_artist">아티스트 정보 없음</string>
+    <string name="now_playing_cover">지금 재생 중인 앨범 커버</string>
+    <string name="now_playing_placeholder">♪</string>
+
+    <!-- Playback controls -->
+    <string name="playback_previous">이전곡</string>
+
+    <string name="playback_next">다음곡</string>
+
+    <string name="playback_play">재생</string>
+
+    <string name="playback_pause">일시정지</string>
+
+    <string name="playback_control_failed">음악 제어에 실패했습니다. 연결 상태와 재생 권한을 확인하세요.</string>
+
+    <!-- Media listener -->
+    <string name="media_listener_label">피클 관제탑 음악 감지</string>
+
+    <!-- Settings: local media + Spotify -->
+    <string name="settings_notification_title">기기 재생 음악 연동</string>
+    <string name="settings_notification_description">알림 접근 권한을 허용하면 폰에서 재생 중인 곡과 앨범 커버를 3초마다 읽어 옵니다.</string>
+    <string name="settings_notification_granted">허용됨</string>
+    <string name="settings_notification_denied">허용 안 됨</string>
+    <string name="settings_notification_open">알림 접근 권한 설정 열기</string>
+
+    <string name="settings_spotify_title">Spotify 실시간 연동 (내 폰 재생 곡)</string>
+    <string name="settings_spotify_description">Spotify Developer Dashboard에서 앱을 만들고 Redirect URI를 아래 주소로 등록한 뒤 Client ID를 입력하세요. Client Secret은 필요하지 않습니다.</string>
+    <string name="settings_spotify_redirect">Redirect URI: pickledesk://spotify-callback</string>
+    <string name="settings_spotify_client_id_label">Spotify Client ID</string>
+    <string name="settings_spotify_login">Spotify 로그인</string>
+    <string name="settings_spotify_disconnect">연결 해제</string>
+    <string name="settings_spotify_connected">연결됨</string>
+    <string name="settings_spotify_connecting">연결 중…</string>
+    <string name="settings_spotify_disconnected">연결 안 됨</string>
+    <string name="settings_spotify_error">연결 실패</string>
+    <string name="settings_spotify_client_id_error">Client ID를 입력하세요.</string>
+
+
+    <!-- Money -->
+    <string name="money_title">핵심 현황</string>
+
+    <!-- Schedule -->
+    <string name="schedule_title">다가오는 일정</string>
+
+
+    <!-- Settings -->
+    <string name="settings">설정</string>
+    <string name="settings_title">피클 관제탑 설정</string>
+    <string name="settings_url_label">status.json URL</string>
+
+    <string name="settings_url_description">관제탑에서 조회할 status.json 파일의 HTTPS 주소를 입력하세요.</string>
+
+    <string name="settings_url_hint">저장하면 새 주소에서 데이터를 조회합니다.</string>
+
+    <string name="settings_url_error">올바른 HTTPS 주소를 입력하세요.</string>
+
+    <string name="settings_restore_default">기본 주소로 복원</string>
+    <string name="settings_data_source">현재 데이터 출처</string>
+    <string name="settings_refresh_now">지금 새로고침</string>
+
+    <string name="settings_refresh_description">지금 새로고침은 현재 저장된 주소를 사용합니다. 새로운 주소를 적용하려면 저장을 누르세요.</string>
+
+    <string name="settings_save">저장 및 갱신</string>
+    <string name="settings_close">닫기</string>
+
+    <!-- Footer -->
+    <string name="footer_name">PICKLE DESK · v1.0.0</string>
+    <string name="footer_refresh">상태 5분 / 날씨 10분 자동 갱신</string>
+
+    <!-- ================================================= -->
+    <!-- Device sensors and hardware                       -->
+    <!-- ================================================= -->
+
+    <string name="sensor_section_title">기기 센서 &amp; 하드웨어</string>
+
+    <string name="sensor_section_description">Android에서 사용할 수 있는 센서와 하드웨어의 상태를 실시간으로 확인합니다.</string>
+
+    <string name="sensor_count">%1$d개 감지</string>
+
+    <string name="sensor_detected_title">감지된 센서</string>
+
+    <string name="sensor_unsupported_title">미지원 주요 센서</string>
+
+    <string name="sensor_empty">기기에서 감지된 센서가 없습니다.</string>
+
+    <string name="sensor_inventory_error">기기의 센서 목록을 조회할 수 없습니다.</string>
+
+    <string name="sensor_unknown_name">알 수 없는 센서</string>
+
+    <string name="sensor_vendor">제조사: %1$s</string>
+
+    <string name="sensor_current_value">현재 측정값</string>
+
+    <string name="sensor_no_reading">측정값 없음</string>
+
+    <!-- Sensor registration states -->
+
+    <string name="sensor_state_live">측정 중</string>
+
+    <string name="sensor_state_waiting">이벤트 대기</string>
+
+    <string name="sensor_state_permission">권한 필요</string>
+
+    <string name="sensor_state_unavailable">측정 불가</string>
+
+    <string name="sensor_state_stopped">측정 중지</string>
+
+    <!-- Sensor metadata -->
+
+    <string name="sensor_metadata_type">TYPE %1$d · %2$s</string>
+
+    <string name="sensor_metadata_details">최대 범위 %1$.5g · 해상도 %2$.5g · 소비전류 %3$.3f mA</string>
+
+    <!-- Sensor permissions -->
+
+    <string name="sensor_permission_hint">일부 센서의 측정값을 확인하려면 신체 센서 또는 신체 활동 권한을 허용해야 합니다.</string>
+
+    <string name="sensor_permission_request">센서 접근 권한 요청</string>
+
+    <!-- Sensor types -->
+
+    <string name="sensor_type_accelerometer">가속도</string>
+
+    <string name="sensor_type_gyroscope">자이로스코프</string>
+
+    <string name="sensor_type_magnetic">자기장</string>
+
+    <string name="sensor_type_light">조도</string>
+
+    <string name="sensor_type_proximity">근접</string>
+
+    <string name="sensor_type_temperature">주변 온도</string>
+
+    <string name="sensor_type_humidity">상대 습도</string>
+
+    <string name="sensor_type_pressure">기압</string>
+
+    <string name="sensor_type_heart_rate">심박수</string>
+
+    <string name="sensor_type_step_counter">걸음수</string>
+
+    <string name="sensor_type_step_detector">걸음 감지</string>
+
+    <string name="sensor_type_gravity">중력</string>
+
+    <string name="sensor_type_linear_acceleration">선형 가속도</string>
+
+    <string name="sensor_type_rotation_vector">회전 벡터</string>
+
+    <string name="sensor_type_significant_motion">유의미한 움직임</string>
+
+    <!-- Sensor units -->
+
+    <string name="sensor_unit_acceleration">m/s²</string>
+
+    <string name="sensor_unit_gyroscope">rad/s</string>
+
+    <string name="sensor_unit_magnetic">µT</string>
+
+    <string name="sensor_unit_degree">°</string>
+
+    <!-- Sensor measurement formats -->
+
+    <string name="sensor_number">%1$.6g</string>
+
+    <string name="sensor_value_lux">%1$.2f lux</string>
+
+    <string name="sensor_value_distance">%1$.2f cm</string>
+
+    <string name="sensor_value_xyz">X %1$.2f / Y %2$.2f / Z %3$.2f %4$s</string>
+
+    <string name="sensor_value_temperature">%1$.2f°C</string>
+
+    <string name="sensor_value_humidity">%1$.2f%%</string>
+
+    <string name="sensor_value_pressure">%1$.2f hPa</string>
+
+    <string name="sensor_value_heart_rate">%1$.1f bpm</string>
+
+    <string name="sensor_value_steps">누적 %1$.0f걸음</string>
+
+    <string name="sensor_value_step_event">걸음 감지됨</string>
+
+    <string name="sensor_value_motion_event">움직임 감지됨</string>
+
+    <string name="sensor_value_rotation">회전 벡터 [%1$s]</string>
+
+    <string name="sensor_value_angle">%1$.2f°</string>
+
+    <string name="sensor_value_raw">[%1$s]</string>
+
+    <string name="sensor_value_raw_unit">[%1$s] %2$s</string>
+
+    <!-- Sensor utilization -->
+
+    <string name="sensor_utilization">활용</string>
+
+    <string name="sensor_utilization_description">%1$s 활용 설정</string>
+
+    <string name="sensor_usage_light">어두운 환경에서 앱 화면의 밝기를 자동으로 낮춥니다.</string>
+
+    <string name="sensor_usage_light_active">자동 화면 밝기 낮춤 작동 중</string>
+
+    <string name="sensor_usage_proximity">물체가 화면에 가까워지거나 멀어지는 상태를 감지합니다.</string>
+
+    <string name="sensor_proximity_near">근접 감지: 물체가 센서 가까이에 있습니다.</string>
+
+    <string name="sensor_proximity_far">근접 감지: 물체가 센서에서 멀어졌습니다.</string>
+
+    <string name="sensor_usage_shake">가속도 변화를 이용하여 기기의 흔들림을 감지합니다.</string>
+
+    <string name="sensor_usage_shake_count">흔들기 감지 횟수: %1$d회</string>
+
+    <string name="sensor_usage_saved_only">활용 설정만 저장됩니다. 별도의 자동화 기능은 연결되지 않았습니다.</string>
+
+    <!-- ================================================= -->
+    <!-- Hardware capability detection                     -->
+    <!-- ================================================= -->
+
+    <string name="hardware_title">하드웨어 지원 현황</string>
+
+    <string name="hardware_description">Android 시스템에서 선언한 하드웨어 지원 여부입니다. 실제 작동 상태와 다를 수 있습니다.</string>
+
+    <string name="hardware_supported">지원</string>
+
+    <string name="hardware_unsupported">미지원</string>
+
+    <string name="hardware_unknown">확인 불가</string>
+
+    <string name="hardware_badge_format">%1$s · %2$s</string>
+
+    <string name="hardware_nfc">NFC</string>
+
+    <string name="hardware_camera_back">후면 카메라</string>
+
+    <string name="hardware_camera_front">전면 카메라</string>
+
+    <string name="hardware_camera_flash">카메라 플래시</string>
+
+    <string name="hardware_microphone">마이크</string>
+
+    <string name="hardware_bluetooth">블루투스</string>
+
+    <string name="hardware_bluetooth_le">BLE</string>
+
+    <string name="hardware_gps">GPS</string>
+
+    <string name="hardware_network_location">네트워크 위치</string>
+
+    <string name="hardware_fingerprint">지문</string>
+
+    <string name="hardware_wifi">Wi-Fi</string>
+
+    <string name="hardware_usb_host">USB 호스트</string>
+
+    <string name="hardware_usb_accessory">USB 액세서리</string>
+
+    <string name="hardware_touchscreen">터치스크린</string>
+
+    <string name="hardware_telephony">이동통신</string>
+
+    <string name="hardware_audio_output">오디오 출력</string>
+
+    <string name="hardware_ethernet">유선 네트워크</string>
+
+    <!-- ================================================= -->
+    <!-- NFC reader                                        -->
+    <!-- ================================================= -->
+
+    <string name="nfc_title">NFC 태그 리더</string>
+
+    <string name="nfc_state_unsupported">미지원</string>
+
+    <string name="nfc_state_disabled">꺼짐</string>
+
+    <string name="nfc_state_inactive">대기</string>
+
+    <string name="nfc_state_ready">읽기 준비</string>
+
+    <string name="nfc_state_error">오류</string>
+
+    <string name="nfc_scan_hint">기기의 NFC 안테나에 태그를 가까이 대면 태그 정보를 읽습니다.</string>
+
+    <string name="nfc_enable_hint">Android 시스템 설정에서 NFC를 활성화하세요.</string>
+
+    <string name="nfc_unsupported_hint">이 기기는 NFC를 지원하지 않거나 Android에서 NFC 어댑터를 사용할 수 없습니다.</string>
+
+    <string name="nfc_error_hint">NFC 리더를 활성화할 수 없습니다. 기기 설정 및 NFC 서비스 상태를 확인하세요.</string>
+
+    <string name="nfc_inactive_hint">앱이 활성화되면 NFC 태그 읽기를 시작합니다.</string>
+
+    <string name="nfc_waiting_tag">NFC 태그 감지 대기 중…</string>
+
+    <string name="nfc_last_tag">마지막 감지 태그</string>
+
+    <string name="nfc_tag_id">태그 ID (HEX)</string>
+
+    <string name="nfc_tag_technologies">지원 기술: %1$s</string>
+
+    <string name="nfc_tag_scanned_at">감지 시각: %1$s</string>
+
+    <string name="nfc_ndef_title">NDEF 레코드</string>
+
+    <string name="nfc_no_ndef">이 태그는 NDEF 형식으로 읽을 수 없습니다.</string>
+
+    <string name="nfc_empty_ndef">저장된 NDEF 레코드가 없습니다.</string>
+
+    <string name="nfc_read_error">NDEF 메시지를 읽는 중 오류가 발생했습니다.</string>
+
+    <string name="nfc_record_error">레코드 형식을 해석할 수 없습니다.</string>
+
+    <string name="nfc_record_text">TEXT: %1$s</string>
+
+    <string name="nfc_record_uri">URI: %1$s</string>
+
+    <string name="nfc_record_unknown">기타 레코드 · TNF %1$d · %2$d bytes</string>
+
+    <string name="nfc_records_truncated">나머지 레코드는 표시하지 않습니다.</string>
+
+    <string name="nfc_text_truncated">%1$s… (일부 생략)</string>
+
+
+
+    <!-- ================================================== -->
+    <!-- Calendar Integration                               -->
+    <!-- ================================================== -->
+
+    <string name="calendar_permission_needed">기기 캘린더를 읽어 오려면 권한이 필요합니다.</string>
+
+    <string name="calendar_permission_grant">캘린더 권한 허용</string>
+
+    <string name="calendar_add_event">＋ 일정</string>
+
+    <string name="calendar_add_title">새 일정</string>
+
+
+    <!-- Calendar event fields -->
+
+    <string name="calendar_field_title">제목</string>
+
+    <string name="calendar_field_date">날짜 (예: 2026-12-15)</string>
+
+    <string name="calendar_field_time">시간 (예: 19:30, 비우면 종일)</string>
+
+    <string name="calendar_field_notes">메모 (선택)</string>
+
+    <string name="calendar_field_calendar">캘린더</string>
+
+
+    <!-- Calendar dialog actions -->
+
+    <string name="calendar_save">저장</string>
+
+    <string name="calendar_cancel">취소</string>
+
+
+    <!-- Calendar validation and errors -->
+
+    <string name="calendar_invalid_date">날짜 형식이 올바르지 않습니다. (예: 2026-12-15)</string>
+
+    <string name="calendar_invalid_time">시간 형식이 올바르지 않습니다. (예: 19:30)</string>
+
+    <string name="calendar_add_failed">일정을 저장하지 못했습니다.</string>
+
+    <string name="calendar_load_failed">기기 캘린더를 불러오지 못했습니다.</string>
+
+    <string name="calendar_title_required">제목을 입력해 주세요.</string>
+
+
+    <!-- Calendar schedule display -->
+
+    <string name="calendar_empty">예정된 일정이 없습니다.</string>
+
+    <string name="calendar_device_badge">기기</string>
+
+    <string name="calendar_all_day">종일</string>
+
+    <string name="calendar_time_format">%1$s · %2$s</string>
+
+    <string name="calendar_event_meta">%1$s · %2$s</string>
+
+    <string name="calendar_untitled">제목 없는 일정</string>
+
+
+    <!-- Calendar selection -->
+
+    <string name="calendar_primary">기본 캘린더</string>
+
+    <string name="calendar_unnamed">이름 없는 캘린더</string>
+
+    <string name="calendar_local_name">피클 관제탑</string>
+
+    <string name="calendar_default_target">사용 가능한 기본 캘린더를 선택하며, 캘린더가 없으면 기기 로컬 캘린더 생성을 시도합니다.</string>
+
+
+    <!-- ================================================== -->
+    <!-- User Customization                                 -->
+    <!-- ================================================== -->
+
+    <!-- Custom D-Day -->
+
+    <string name="custom_dday_title">내 D-Day</string>
+
+    <string name="custom_dday_empty">직접 추가한 D-Day 가 없습니다.</string>
+
+    <string name="custom_dday_dialog_title">D-Day 추가</string>
+
+
+    <!-- Custom item management actions -->
+
+    <string name="custom_add">추가</string>
+
+    <string name="custom_remove">삭제</string>
+
+    <string name="custom_remove_item">%1$s 삭제</string>
+
+
+    <!-- Custom item input fields -->
+
+    <string name="custom_field_label">이름</string>
+
+    <string name="custom_field_date">날짜 (예: 2026-12-15)</string>
+
+    <string name="custom_field_memo">메모 (선택)</string>
+
+
+    <!-- Custom item validation -->
+
+    <string name="custom_label_required">이름을 입력해 주세요.</string>
+
+    <!-- Dashboard Bottom Navigation -->
+
+    <string name="nav_home">홈</string>
+    <string name="nav_schedule">일정</string>
+    <string name="nav_transit">이동</string>
+    <string name="nav_money">돈</string>
+    <string name="nav_monitor">감시·음악</string>
+
+
+
+
+    <string name="calendar_saved">캘린더에 일정을 저장했습니다.</string>
+
+
+
+    <!-- Today's weather summary -->
+
+    <string name="weather_daily_max">최고 기온</string>
+
+    <string name="weather_daily_min">최저 기온</string>
+
+    <string name="weather_precipitation">강수확률</string>
+
+    <string name="weather_temperature_short">%1$.1f°</string>
+
+    <string name="weather_probability_value">%1$d%%</string>
+
+    <string name="weather_daily_condition">오늘의 날씨: %1$s %2$s</string>
+
+    <string name="weather_updated_at">갱신 %1$s</string>
+
+    <string name="weather_umbrella_needed">오늘은 우산을 챙기세요.</string>
+
+    <string name="weather_umbrella_not_needed">현재 예보상 우산이 필요하지 않아요.</string>
+
+    <string name="weather_period_title">시간대별 날씨</string>
+
+    <string name="weather_period_morning">오전</string>
+
+    <string name="weather_period_afternoon">오후</string>
+
+    <string name="weather_period_evening">밤</string>
+
+    <string name="weather_period_time">%1$s %2$02d시</string>
+
+    <string name="weather_hour_label">%1$02d시</string>
+
+    <string name="weather_period_precipitation">강수 %1$d%%</string>
+
+    <string name="weather_period_unavailable">—</string>
+
+    <string name="weather_precipitation_unavailable">강수 —</string>
+
+</resources>
