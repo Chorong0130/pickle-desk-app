@@ -2,9 +2,14 @@ package com.suin.pickledesk.ui
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -35,12 +40,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +61,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.suin.pickledesk.data.CalendarSnapshot
 import com.suin.pickledesk.data.FavoriteTransit
 import com.suin.pickledesk.data.Prefs
@@ -66,9 +76,11 @@ import com.suin.pickledesk.data.TransitStopState
 import com.suin.pickledesk.data.TransitTripBriefing
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -77,13 +89,62 @@ private const val TAG = "TransitSection"
 private const val TRANSIT_REFRESH_MS = 60_000L
 private const val TRANSIT_CLOCK_MS = 30_000L
 
+private const val TRANSIT_FAVORITES_REFRESH_MS = 600_000L
+private const val TRANSIT_WINDOW_BEFORE_MS = 90L * 60_000L
+private const val TRANSIT_WINDOW_AFTER_MS = 5L * 60_000L
+private const val TRANSIT_DAILY_AUTO_LIMIT = 450
+
+private const val TRANSIT_LIMIT_MESSAGE =
+    "오늘 자동 조회 한도에 도달했어요 · 새로고침 버튼으로 확인할 수 있어요"
+
+private object TransitAutoQuota {
+
+    private var dateKey: Int = -1
+    private var count: Int = 0
+
+    private fun resetIfNeeded() {
+        val calendar = Calendar.getInstance()
+        val today = calendar.get(Calendar.YEAR) * 1000 +
+            calendar.get(Calendar.DAY_OF_YEAR)
+
+        if (dateKey != today) {
+            dateKey = today
+            count = 0
+        }
+    }
+
+    @Synchronized
+    fun isLimitReached(): Boolean {
+        resetIfNeeded()
+        return count >= TRANSIT_DAILY_AUTO_LIMIT
+    }
+
+    @Synchronized
+    fun tryAcquire(): Boolean {
+        resetIfNeeded()
+
+        if (count >= TRANSIT_DAILY_AUTO_LIMIT) {
+            return false
+        }
+
+        count += 1
+        return true
+    }
+}
+
 // Shared by the three cards within the TRANSIT tab only.
 private data class TransitUiState(
     val repository: TransitRepository,
     val favorites: List<FavoriteTransit>,
     val arrivals: Map<String, TransitStopState>,
     val missingApiKey: Boolean,
-    val onRefresh: () -> Unit
+    val onRefresh: () -> Unit,
+    val autoLimitReached: Boolean = false
+)
+
+private data class TransitPollingState(
+    val arrivals: Map<String, TransitStopState>,
+    val autoLimitReached: Boolean
 )
 
 private val LocalTransitUiState = compositionLocalOf<TransitUiState?> { null }
@@ -129,34 +190,96 @@ private fun rememberTransitBriefings(
 }
 
 @Composable
+private fun rememberTransitScreenInteractive(): Boolean {
+    val context = LocalContext.current.applicationContext
+    val powerManager = remember(context) {
+        context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    }
+
+    var interactive by remember(powerManager) {
+        mutableStateOf(powerManager.isInteractive)
+    }
+
+    DisposableEffect(context, powerManager) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context?,
+                intent: Intent?
+            ) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        interactive = false
+                    }
+
+                    Intent.ACTION_SCREEN_ON -> {
+                        interactive = powerManager.isInteractive
+                    }
+                }
+            }
+        }
+
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(
+                receiver,
+                filter,
+                Context.RECEIVER_NOT_EXPORTED
+            )
+        } else {
+            context.registerReceiver(receiver, filter)
+        }
+
+        interactive = powerManager.isInteractive
+
+        onDispose {
+            context.unregisterReceiver(receiver)
+        }
+    }
+
+    return interactive
+}
+
+@Composable
 private fun rememberTransitUiState(
     repository: TransitRepository,
     favorites: List<FavoriteTransit>,
     tracked: List<FavoriteTransit>,
-    prefs: Prefs
+    prefs: Prefs,
+    isActive: Boolean = false,
+    departMillis: Long? = null,
+    allowManual: Boolean = true
 ): TransitUiState {
-    var refreshTick by remember(repository) { mutableStateOf(0) }
+    var refreshTick by remember(repository) {
+        mutableStateOf(0)
+    }
+
     val seoulApiKey = prefs.transitSubwayApiKey
     val publicApiKey = prefs.transitPublicApiKey
 
-    // Track the primary trip first, then the registered favorites.
-    // The same favorite ID is queried only once per refresh.
-    val targets = remember(tracked, favorites) {
-        (tracked + favorites).distinctBy { it.id }
-    }
-    val arrivals = rememberTransitArrivals(
+    val polling = rememberTransitArrivals(
         repository = repository,
-        favorites = targets,
+        favorites = favorites,
+        tracked = tracked,
         refreshTick = refreshTick,
         seoulApiKey = seoulApiKey,
-        publicApiKey = publicApiKey
+        publicApiKey = publicApiKey,
+        isActive = isActive,
+        departMillis = departMillis,
+        allowManual = allowManual
     )
+
     return TransitUiState(
         repository = repository,
         favorites = favorites,
-        arrivals = arrivals,
-        missingApiKey = seoulApiKey.isBlank() || publicApiKey.isBlank(),
-        onRefresh = { refreshTick += 1 }
+        arrivals = polling.arrivals,
+        missingApiKey = seoulApiKey.isBlank() ||
+            publicApiKey.isBlank(),
+        onRefresh = { refreshTick += 1 },
+        autoLimitReached = polling.autoLimitReached
     )
 }
 
@@ -168,6 +291,7 @@ fun TransitTripBriefingSection(
     schedule: List<ScheduleItem>,
     prefs: Prefs,
     modifier: Modifier = Modifier,
+    isActive: Boolean = false,
     favoritesContent: @Composable () -> Unit = {
         TransitFavoritesSection(calendar = calendar, prefs = prefs)
     }
@@ -175,6 +299,7 @@ fun TransitTripBriefingSection(
     val repository = rememberTransitRepository(prefs)
     val favorites by repository.favorites.collectAsState()
     val now = rememberTransitNow()
+
     val briefings = rememberTransitBriefings(
         repository = repository,
         calendar = calendar,
@@ -182,8 +307,16 @@ fun TransitTripBriefingSection(
         favorites = favorites,
         now = now
     )
+
     val primary = briefings.firstOrNull()
-    val nextSchedule = remember(repository, schedule, primary, now, briefings.size) {
+
+    val nextSchedule = remember(
+        repository,
+        schedule,
+        primary,
+        now,
+        briefings.size
+    ) {
         if (briefings.size > 1) null
         else repository.nextScheduleAfter(
             schedule = schedule,
@@ -191,6 +324,7 @@ fun TransitTripBriefingSection(
             now = now
         )
     }
+
     val tracked = remember(repository, primary, favorites) {
         primary?.let {
             repository.trackingStopsFor(it, favorites)
@@ -198,7 +332,16 @@ fun TransitTripBriefingSection(
                 .take(2)
         }.orEmpty()
     }
-    val uiState = rememberTransitUiState(repository, favorites, tracked, prefs)
+
+    val uiState = rememberTransitUiState(
+        repository = repository,
+        favorites = favorites,
+        tracked = tracked,
+        prefs = prefs,
+        isActive = isActive,
+        departMillis = primary?.departMillis,
+        allowManual = isActive
+    )
 
     TransitScheduleCard(
         briefings = briefings,
@@ -206,11 +349,14 @@ fun TransitTripBriefingSection(
         now = now,
         modifier = modifier
     )
+
     TransitRealtimeCard(
         tracked = tracked,
         arrivalStates = uiState.arrivals,
-        onRefresh = uiState.onRefresh
+        onRefresh = uiState.onRefresh,
+        autoLimitReached = uiState.autoLimitReached
     )
+
     CompositionLocalProvider(LocalTransitUiState provides uiState) {
         favoritesContent()
     }
@@ -495,16 +641,28 @@ private fun TransitNextBriefing(
 private fun TransitRealtimeCard(
     tracked: List<FavoriteTransit>,
     arrivalStates: Map<String, TransitStopState>,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    autoLimitReached: Boolean = false
 ) {
     DeskCard(
         title = "🚌 실시간 버스",
         trailing = {
             TextButton(onClick = onRefresh) {
-                Text(text = "새로고침", fontSize = 12.sp)
+                Text(
+                    text = "새로고침",
+                    fontSize = 12.sp
+                )
             }
         }
     ) {
+        if (autoLimitReached) {
+            Text(
+                text = TRANSIT_LIMIT_MESSAGE,
+                fontSize = 11.sp,
+                color = DeskColors.Yellow
+            )
+        }
+
         if (tracked.isEmpty()) {
             Text(
                 text = "이동 브리핑에 연결된 노선이 없습니다. 일정에 구간 정보를 넣으면 자동으로 표시됩니다.",
@@ -512,10 +670,18 @@ private fun TransitRealtimeCard(
                 color = DeskColors.TextSecondary
             )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 tracked.take(2).forEachIndexed { index, favorite ->
-                    if (index > 0) Divider(color = DeskColors.Border)
-                    TransitTrackedRow(favorite, arrivalStates[favorite.id])
+                    if (index > 0) {
+                        Divider(color = DeskColors.Border)
+                    }
+
+                    TransitTrackedRow(
+                        favorite,
+                        arrivalStates[favorite.id]
+                    )
                 }
             }
         }
@@ -878,42 +1044,250 @@ private fun TransitStatusText(state: TransitStopState?) {
 private fun rememberTransitArrivals(
     repository: TransitRepository,
     favorites: List<FavoriteTransit>,
+    tracked: List<FavoriteTransit>,
     refreshTick: Int,
     seoulApiKey: String,
-    publicApiKey: String
-): Map<String, TransitStopState> {
-    var states by remember(repository, favorites, seoulApiKey, publicApiKey) {
+    publicApiKey: String,
+    isActive: Boolean,
+    departMillis: Long?,
+    allowManual: Boolean
+): TransitPollingState {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val screenInteractive = rememberTransitScreenInteractive()
+
+    val targets = remember(tracked, favorites) {
+        (tracked + favorites).distinctBy { it.id }
+    }
+
+    val currentTargets by rememberUpdatedState(targets)
+    val currentTracked by rememberUpdatedState(tracked)
+    val currentFavorites by rememberUpdatedState(favorites)
+    val currentDepartMillis by rememberUpdatedState(departMillis)
+
+    var states by remember(
+        repository,
+        seoulApiKey,
+        publicApiKey
+    ) {
         mutableStateOf<Map<String, TransitStopState>>(emptyMap())
     }
 
-    LaunchedEffect(repository, favorites, refreshTick, seoulApiKey, publicApiKey) {
-        if (favorites.isEmpty()) {
-            states = emptyMap()
+    var autoLimitReached by remember(repository) {
+        mutableStateOf(false)
+    }
+
+    var handledRefreshTick by remember(repository) {
+        mutableStateOf(0)
+    }
+
+    var entryPending by remember(repository, isActive) {
+        mutableStateOf(isActive)
+    }
+
+    var lastTrackedRefresh by remember(repository, isActive) {
+        mutableStateOf<Long?>(null)
+    }
+
+    var lastFavoritesRefresh by remember(repository, isActive) {
+        mutableStateOf<Long?>(null)
+    }
+
+    LaunchedEffect(
+        repository,
+        lifecycleOwner,
+        isActive,
+        allowManual,
+        screenInteractive,
+        refreshTick,
+        targets.isEmpty(),
+        seoulApiKey,
+        publicApiKey
+    ) {
+        if (!screenInteractive || (!isActive && !allowManual)) {
             return@LaunchedEffect
         }
 
-        while (isActive) {
-            states = favorites.associate { favorite ->
-                favorite.id to TransitStopState(
-                    favoriteId = favorite.id,
-                    status = TransitStatus.LOADING
+        lifecycleOwner.lifecycle.repeatOnLifecycle(
+            Lifecycle.State.STARTED
+        ) {
+            fun isAutoWindow(): Boolean {
+                val departure = currentDepartMillis ?: return false
+
+                if (departure <= 0L) {
+                    return false
+                }
+
+                val now = System.currentTimeMillis()
+
+                return now >= departure - TRANSIT_WINDOW_BEFORE_MS &&
+                    now <= departure + TRANSIT_WINDOW_AFTER_MS
+            }
+
+            fun isDue(
+                lastRefresh: Long?,
+                now: Long,
+                interval: Long
+            ): Boolean {
+                return lastRefresh == null ||
+                    now - lastRefresh >= interval
+            }
+
+            suspend fun refresh(
+                items: List<FavoriteTransit>,
+                manual: Boolean,
+                requireWindow: Boolean
+            ) {
+                for (favorite in items.distinctBy { it.id }) {
+                    currentCoroutineContext().ensureActive()
+
+                    if (!manual) {
+                        if (requireWindow && !isAutoWindow()) {
+                            break
+                        }
+
+                        if (!TransitAutoQuota.tryAcquire()) {
+                            autoLimitReached = true
+                            break
+                        }
+
+                        autoLimitReached =
+                            TransitAutoQuota.isLimitReached()
+                    }
+
+                    val previous = states[favorite.id]
+
+                    val loading = if (previous == null) {
+                        TransitStopState(
+                            favoriteId = favorite.id,
+                            status = TransitStatus.LOADING
+                        )
+                    } else {
+                        null
+                    }
+
+                    if (loading != null) {
+                        states = states + (favorite.id to loading)
+                    }
+
+                    try {
+                        val result = repository.loadArrivals(favorite)
+
+                        currentCoroutineContext().ensureActive()
+
+                        states = states + (favorite.id to result)
+                    } finally {
+                        if (
+                            loading != null &&
+                            states[favorite.id] === loading
+                        ) {
+                            states = states - favorite.id
+                        }
+                    }
+                }
+            }
+
+            autoLimitReached = TransitAutoQuota.isLimitReached()
+
+            // Manual refresh is independent of the time window and quota.
+            if (allowManual && refreshTick != handledRefreshTick) {
+                handledRefreshTick = refreshTick
+
+                if (currentTargets.isNotEmpty()) {
+                    refresh(
+                        items = currentTargets,
+                        manual = true,
+                        requireWindow = false
+                    )
+
+                    val refreshedAt = SystemClock.elapsedRealtime()
+
+                    lastTrackedRefresh = refreshedAt
+                    lastFavoritesRefresh = refreshedAt
+                    entryPending = false
+                }
+            }
+
+            if (!isActive) {
+                return@repeatOnLifecycle
+            }
+
+            while (true) {
+                currentCoroutineContext().ensureActive()
+
+                val cycleStartedAt = SystemClock.elapsedRealtime()
+
+                autoLimitReached =
+                    TransitAutoQuota.isLimitReached()
+
+                if (currentTargets.isEmpty()) {
+                    states = emptyMap()
+                } else if (entryPending) {
+                    // One immediate refresh when entering the TRANSIT tab.
+                    // This refresh is also subject to the daily quota.
+                    refresh(
+                        items = currentTargets,
+                        manual = false,
+                        requireWindow = false
+                    )
+
+                    lastTrackedRefresh = cycleStartedAt
+                    lastFavoritesRefresh = cycleStartedAt
+                    entryPending = false
+                } else if (!autoLimitReached && isAutoWindow()) {
+                    val trackedDue = isDue(
+                        lastRefresh = lastTrackedRefresh,
+                        now = cycleStartedAt,
+                        interval = TRANSIT_REFRESH_MS
+                    )
+
+                    val favoritesDue = isDue(
+                        lastRefresh = lastFavoritesRefresh,
+                        now = cycleStartedAt,
+                        interval = TRANSIT_FAVORITES_REFRESH_MS
+                    )
+
+                    val dueTargets = buildList<FavoriteTransit> {
+                        if (trackedDue) {
+                            addAll(currentTracked)
+                        }
+
+                        if (favoritesDue) {
+                            addAll(currentFavorites)
+                        }
+                    }.distinctBy { it.id }
+
+                    if (dueTargets.isNotEmpty()) {
+                        refresh(
+                            items = dueTargets,
+                            manual = false,
+                            requireWindow = true
+                        )
+                    }
+
+                    if (trackedDue) {
+                        lastTrackedRefresh = cycleStartedAt
+                    }
+
+                    if (favoritesDue) {
+                        lastFavoritesRefresh = cycleStartedAt
+                    }
+                }
+
+                val elapsed =
+                    SystemClock.elapsedRealtime() - cycleStartedAt
+
+                delay(
+                    (TRANSIT_REFRESH_MS - elapsed)
+                        .coerceAtLeast(1L)
                 )
             }
-
-            for (favorite in favorites) {
-                ensureActive()
-                val result = repository.loadArrivals(favorite)
-                // The repository converts exceptions into states. Do not
-                // publish a late result after this effect has been cancelled.
-                ensureActive()
-                states = states + (favorite.id to result)
-            }
-
-            delay(TRANSIT_REFRESH_MS)
         }
     }
 
-    return states
+    return TransitPollingState(
+        arrivals = states,
+        autoLimitReached = autoLimitReached
+    )
 }
 
 // ---------------------------------------------------------

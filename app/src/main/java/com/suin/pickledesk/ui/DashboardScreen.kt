@@ -2143,7 +2143,9 @@ fun DashboardScreen(
 
                             schedule = data.schedule,
 
-                            prefs = prefs
+                            prefs = prefs,
+
+                            isActive = selectedTab == DashboardTab.TRANSIT
                         )
                     }
 
