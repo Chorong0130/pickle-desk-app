@@ -98,11 +98,15 @@ object WakeAlarmPlanner {
     prefs: Prefs,
     calendar: CalendarSnapshot?,
     schedule: List<ScheduleItem>,
+    settings: WakeAlarmSettings = WakeAlarmSettings(),
     now: Long = System.currentTimeMillis()
   ): WakeAlarmScheduler.State {
     val app = context.applicationContext
 
-    if (!WakeAlarmScheduler.isEnabled(app)) {
+    if (
+      !WakeAlarmScheduler.isEnabled(app) ||
+      !settings.enabled
+    ) {
       WakeAlarmScheduler.cancel(app)
       return WakeAlarmScheduler.getState(app)
     }
@@ -111,8 +115,9 @@ object WakeAlarmPlanner {
 
     if (candidate != null) {
       return WakeAlarmScheduler.schedule(
-        app,
-        candidate.departMillis
+        context = app,
+        departMillis = candidate.departMillis,
+        prepMinutes = settings.prepMinutes.coerceIn(1, 240)
       )
     }
 
@@ -140,11 +145,12 @@ object WakeAlarmPlanner {
       try {
         val prefs = Prefs(app)
 
-        val schedule =
+        val localData =
           StatusRepository(app, prefs)
             .loadLocal()
             .data
-            .schedule
+
+        val schedule = localData.schedule
 
         val calendarRepository =
           CalendarRepository(app)
@@ -163,7 +169,8 @@ object WakeAlarmPlanner {
           context = app,
           prefs = prefs,
           calendar = calendar,
-          schedule = schedule
+          schedule = schedule,
+          settings = localData.wakeAlarm
         )
       } catch (t: Throwable) {
         Log.w(TAG, "다음 알람 예약 실패", t)

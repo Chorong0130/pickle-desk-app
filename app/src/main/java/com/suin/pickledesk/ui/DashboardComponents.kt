@@ -2267,7 +2267,8 @@ private fun DeskNfcPanel(
 
 @Composable
 fun MoneySection(
-    items: List<MoneyItem>
+    items: List<MoneyItem>,
+    onEdit: ((Int) -> Unit)? = null
 ) {
     DeskCard(
         title = stringResource(
@@ -2283,8 +2284,15 @@ fun MoneySection(
                 DeskDivider()
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+
             if (index == 0) {
                 Column(
+                    modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
@@ -2307,7 +2315,7 @@ fun MoneySection(
 
             } else {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -2329,6 +2337,21 @@ fun MoneySection(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
+            }
+
+            if (onEdit != null) {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        onEdit(index)
+                    }
+                ) {
+                    Text(
+                        text = "수정",
+                        color = DeskColors.Blue,
+                        fontSize = 12.sp
+                    )
+                }
+            }
             }
         }
     }

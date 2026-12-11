@@ -133,7 +133,7 @@
 
     <!-- Footer -->
     <string name="footer_name">PICKLE DESK · v1.0.0</string>
-    <string name="footer_refresh">상태 5분 / 날씨 10분 자동 갱신</string>
+    <string name="footer_refresh">상태 30초 / 날씨 10분 자동 갱신</string>
 
     <!-- ================================================= -->
     <!-- Device sensors and hardware                       -->

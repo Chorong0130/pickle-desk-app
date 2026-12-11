@@ -46,6 +46,8 @@ object WakeAlarmScheduler {
   private const val KEY_FALLBACK = "fallback"
   private const val KEY_SNOOZED = "snoozed"
 
+  private const val KEY_PREP_MINUTES = "prep_minutes"
+
   const val PREPARE_MINUTES = 60
   const val ROUND_MINUTES = 30
   const val SNOOZE_MINUTES = 10
@@ -64,7 +66,8 @@ object WakeAlarmScheduler {
     val triggerMillis: Long = 0L,
     val phase: Phase = Phase.NONE,
     val fallback: Boolean = false,
-    val snoozed: Boolean = false
+    val snoozed: Boolean = false,
+    val prepMinutes: Int = PREPARE_MINUTES
   ) {
     val scheduled: Boolean
       get() = phase == Phase.SCHEDULED
@@ -110,14 +113,16 @@ object WakeAlarmScheduler {
    * 08:00 -> 07:00 -> 07:00
    */
   fun calculateWakeMillis(
-    departMillis: Long
+    departMillis: Long,
+    prepMinutes: Int = PREPARE_MINUTES
   ): Long {
     require(departMillis > 0L)
+    require(prepMinutes in 1..240)
 
     return Calendar.getInstance().apply {
       timeInMillis =
         departMillis -
-          PREPARE_MINUTES * MINUTE_MS
+          prepMinutes * MINUTE_MS
 
       val minute = get(Calendar.MINUTE)
 
@@ -169,7 +174,11 @@ object WakeAlarmScheduler {
       fallback =
         prefs.getBoolean(KEY_FALLBACK, false),
       snoozed =
-        prefs.getBoolean(KEY_SNOOZED, false)
+        prefs.getBoolean(KEY_SNOOZED, false),
+      prepMinutes = prefs.getInt(
+        KEY_PREP_MINUTES,
+        PREPARE_MINUTES
+      ).coerceIn(1, 240)
     )
   }
 
@@ -184,8 +193,11 @@ object WakeAlarmScheduler {
   @Synchronized
   fun schedule(
     context: Context,
-    departMillis: Long
+    departMillis: Long,
+    prepMinutes: Int = PREPARE_MINUTES
   ): State {
+    require(prepMinutes in 1..240)
+
     val app = context.applicationContext
     val current = getState(app)
 
@@ -194,7 +206,10 @@ object WakeAlarmScheduler {
       return State()
     }
 
-    if (current.departMillis == departMillis) {
+    if (
+      current.departMillis == departMillis &&
+      current.prepMinutes == prepMinutes
+    ) {
       when (current.phase) {
         // 이미 울렸거나 끈 일정은 다시 잡지 않는다.
         Phase.RINGING,
@@ -230,8 +245,12 @@ object WakeAlarmScheduler {
     val state = State(
       departMillis = departMillis,
       triggerMillis =
-        calculateWakeMillis(departMillis),
-      phase = Phase.SCHEDULED
+        calculateWakeMillis(
+          departMillis,
+          prepMinutes
+        ),
+      phase = Phase.SCHEDULED,
+      prepMinutes = prepMinutes
     )
 
     return register(app, state)
@@ -497,6 +516,10 @@ object WakeAlarmScheduler {
       .putString(KEY_PHASE, state.phase.name)
       .putBoolean(KEY_FALLBACK, state.fallback)
       .putBoolean(KEY_SNOOZED, state.snoozed)
+      .putInt(
+        KEY_PREP_MINUTES,
+        state.prepMinutes
+      )
       .commit()
   }
 }

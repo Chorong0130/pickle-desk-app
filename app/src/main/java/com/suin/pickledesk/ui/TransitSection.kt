@@ -1120,24 +1120,12 @@ private fun TransitMapButtons(
             ) {
                 Text(text = "네이버지도", fontSize = 11.sp)
             }
-            OutlinedButton(
-                onClick = { openKakaoMap(context, destination) },
-                contentPadding = padding
-            ) {
-                Text(text = "카카오맵", fontSize = 11.sp)
-            }
         } else {
             TextButton(
                 onClick = { openNaverMap(context, destination) },
                 contentPadding = padding
             ) {
                 Text(text = "네이버지도", fontSize = 12.sp)
-            }
-            TextButton(
-                onClick = { openKakaoMap(context, destination) },
-                contentPadding = padding
-            ) {
-                Text(text = "카카오맵", fontSize = 12.sp)
             }
         }
         if (onEdit != null) {
@@ -1163,24 +1151,6 @@ private fun openNaverMap(context: Context, destination: String) {
         )
     } catch (e: Exception) {
         Log.w(TAG, "네이버지도 실행 실패: ${e.javaClass.simpleName}")
-        showMapError(context)
-    }
-}
-
-private fun openKakaoMap(context: Context, destination: String) {
-    try {
-        if (destination.isBlank()) {
-            showMapError(context)
-            return
-        }
-        val encoded = URLEncoder.encode(destination.trim(), "UTF-8")
-        openTransitMap(
-            context = context,
-            appUrl = "kakaomap://search?q=$encoded",
-            webUrl = "https://map.kakao.com/?q=$encoded"
-        )
-    } catch (e: Exception) {
-        Log.w(TAG, "카카오맵 실행 실패: ${e.javaClass.simpleName}")
         showMapError(context)
     }
 }

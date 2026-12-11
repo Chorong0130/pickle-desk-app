@@ -70,6 +70,11 @@ import com.suin.pickledesk.data.ScheduleItem
 import com.suin.pickledesk.data.DataSource
 import com.suin.pickledesk.data.setScheduleItem
 import com.suin.pickledesk.data.removeScheduleItem
+import com.suin.pickledesk.data.setWakeAlarm
+import com.suin.pickledesk.data.setMoneyItem
+import com.suin.pickledesk.data.setTransitSettings
+import com.suin.pickledesk.data.MoneyItem
+import com.suin.pickledesk.data.WakeAlarmSettings
 import org.json.JSONObject
 import com.suin.pickledesk.data.WakeAlarmPlanner
 import com.suin.pickledesk.data.WakeAlarmScheduler
@@ -513,6 +518,28 @@ fun DashboardScreen(
         mutableStateOf(0)
     }
 
+    var wakeSettingsVisible by remember {
+
+        mutableStateOf(false)
+    }
+
+    var localWakeEnabled by remember {
+
+        mutableStateOf(
+            WakeAlarmScheduler.isEnabled(context)
+        )
+    }
+
+    var editingMoneyIndex by remember {
+
+        mutableStateOf<Int?>(null)
+    }
+
+    var editingMoneyItem by remember {
+
+        mutableStateOf<MoneyItem?>(null)
+    }
+
     val data =
         snapshot.data
 
@@ -749,7 +776,8 @@ fun DashboardScreen(
                 context = context,
                 prefs = prefs,
                 calendar = calendarSnapshot,
-                schedule = schedule
+                schedule = schedule,
+                settings = snapshot.data.wakeAlarm
             )
         }
 
@@ -757,6 +785,9 @@ fun DashboardScreen(
 
         wakeAlarmEnabled =
             WakeAlarmScheduler.isEnabled(context)
+
+        localWakeEnabled =
+            wakeAlarmEnabled
 
         exactAlarmAllowed =
             WakeAlarmScheduler
@@ -1671,6 +1702,262 @@ fun DashboardScreen(
         }
     }
 
+    // ---------------------------------------------------------
+    // 기상 알람 설정 저장 (status.json)
+    // ---------------------------------------------------------
+
+    fun saveWakeAlarmSettings(
+        deviceEnabled: Boolean,
+        serverEnabled: Boolean,
+        prepMinutes: Int
+    ) {
+
+        if (savingStatus) {
+            return
+        }
+
+        savingStatus = true
+        statusSaveMessage = null
+
+        statusEditorScope.launch {
+
+            try {
+
+                statusEditMutex.withLock {
+
+                    val outcome = statusEditor.edit { root ->
+
+                        setWakeAlarm(
+                            root = root,
+                            enabled = serverEnabled,
+                            prepMinutes = prepMinutes,
+                            updatedBy = context.packageName
+                        )
+                    }
+
+                    when (outcome) {
+
+                        is SaveOutcome.Success -> {
+
+                            snapshot = snapshot.copy(
+                                data = outcome.data,
+                                source = DataSource.REMOTE,
+                                fetchedAt =
+                                    System.currentTimeMillis()
+                            )
+
+                            WakeAlarmScheduler.setEnabled(
+                                context,
+                                deviceEnabled
+                            )
+
+                            localWakeEnabled = deviceEnabled
+
+                            statusSaveMessage =
+                                "기상 알람 설정을 저장했어요"
+
+                            refreshWakeAlarm()
+                        }
+
+                        is SaveOutcome.Failure -> {
+
+                            statusSaveMessage = outcome.message
+                        }
+                    }
+                }
+
+            } catch (e: CancellationException) {
+
+                throw e
+
+            } catch (e: Exception) {
+
+                statusSaveMessage =
+                    "기상 알람 설정을 저장하지 못했어요"
+
+            } finally {
+
+                savingStatus = false
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // 화면이 다시 보일 때마다 정확한 알람 권한과 예약을 다시 확인
+    // ---------------------------------------------------------
+
+    DisposableEffect(lifecycleOwner) {
+
+        val observer = androidx.lifecycle
+            .LifecycleEventObserver { source, event ->
+
+                if (
+                    event == androidx.lifecycle
+                        .Lifecycle.Event.ON_RESUME &&
+                    source.lifecycle
+                        .currentState.isAtLeast(
+                            androidx.lifecycle.Lifecycle
+                                .State.STARTED
+                        )
+                ) {
+
+                    wakeAlarmScope.launch {
+
+                        refreshWakeAlarm()
+                    }
+                }
+            }
+
+        lifecycleOwner.lifecycle
+            .addObserver(observer)
+
+        onDispose {
+
+            lifecycleOwner.lifecycle
+                .removeObserver(observer)
+        }
+    }
+
+    // ---------------------------------------------------------
+    // 금전 항목 저장 (status.json)
+    // ---------------------------------------------------------
+
+    fun saveMoneyItem(
+        index: Int,
+        updated: MoneyItem
+    ) {
+
+        if (savingStatus) {
+            return
+        }
+
+        savingStatus = true
+        statusSaveMessage = null
+
+        statusEditorScope.launch {
+
+            try {
+
+                statusEditMutex.withLock {
+
+                    val outcome = statusEditor.edit { root ->
+
+                        setMoneyItem(
+                            root = root,
+                            index = index,
+                            label = updated.label,
+                            value = updated.value
+                        )
+                    }
+
+                    when (outcome) {
+
+                        is SaveOutcome.Success -> {
+
+                            snapshot = snapshot.copy(
+                                data = outcome.data,
+                                source = DataSource.REMOTE,
+                                fetchedAt =
+                                    System.currentTimeMillis()
+                            )
+
+                            statusSaveMessage =
+                                "금전 항목을 저장했어요"
+                        }
+
+                        is SaveOutcome.Failure -> {
+
+                            statusSaveMessage = outcome.message
+                        }
+                    }
+                }
+
+            } catch (e: CancellationException) {
+
+                throw e
+
+            } catch (e: Exception) {
+
+                statusSaveMessage =
+                    "금전 항목을 저장하지 못했어요"
+
+            } finally {
+
+                savingStatus = false
+            }
+        }
+    }
+
+    // ---------------------------------------------------------
+    // 이동 메모 저장 (status.json)
+    // ---------------------------------------------------------
+
+    fun saveTransitMemo(
+        home: String,
+        memo: String
+    ) {
+
+        if (savingStatus) {
+            return
+        }
+
+        savingStatus = true
+        statusSaveMessage = null
+
+        statusEditorScope.launch {
+
+            try {
+
+                statusEditMutex.withLock {
+
+                    val outcome = statusEditor.edit { root ->
+
+                        setTransitSettings(
+                            root = root,
+                            home = home,
+                            memo = memo,
+                            favoritesJson = null
+                        )
+                    }
+
+                    when (outcome) {
+
+                        is SaveOutcome.Success -> {
+
+                            snapshot = snapshot.copy(
+                                data = outcome.data,
+                                source = DataSource.REMOTE,
+                                fetchedAt =
+                                    System.currentTimeMillis()
+                            )
+
+                            statusSaveMessage =
+                                "이동 메모를 저장했어요"
+                        }
+
+                        is SaveOutcome.Failure -> {
+
+                            statusSaveMessage = outcome.message
+                        }
+                    }
+                }
+
+            } catch (e: CancellationException) {
+
+                throw e
+
+            } catch (e: Exception) {
+
+                statusSaveMessage =
+                    "이동 메모를 저장하지 못했어요"
+
+            } finally {
+
+                savingStatus = false
+            }
+        }
+    }
+
     Scaffold(
         containerColor =
             DeskColors.Background,
@@ -1859,23 +2146,34 @@ fun DashboardScreen(
                         WakeAlarmCard(
                             state = wakeAlarmState,
 
-                            enabled = wakeAlarmEnabled,
+                            localEnabled = localWakeEnabled,
+
+                            settings = data.wakeAlarm,
 
                             exactAlarmAllowed =
                                 exactAlarmAllowed,
 
-                            onEnabledChange = { enabled ->
+                            saving = savingStatus,
+
+                            onLocalEnabledChange = { enabled ->
 
                                 WakeAlarmScheduler.setEnabled(
                                     context,
                                     enabled
                                 )
 
+                                localWakeEnabled = enabled
                                 wakeAlarmEnabled = enabled
 
                                 wakeAlarmState =
                                     WakeAlarmScheduler
                                         .getState(context)
+
+                                if (!enabled) {
+
+                                    WakeAlarmScheduler
+                                        .cancel(context)
+                                }
 
                                 wakeAlarmScope.launch {
 
@@ -1883,8 +2181,26 @@ fun DashboardScreen(
                                 }
                             },
 
-                            onOpenExactAlarmSettings =
-                                onOpenExactAlarmSettings
+                            onServerEnabledChange = { enabled ->
+
+                                saveWakeAlarmSettings(
+                                    deviceEnabled =
+                                        localWakeEnabled,
+                                    serverEnabled = enabled,
+                                    prepMinutes =
+                                        data.wakeAlarm.prepMinutes
+                                )
+                            },
+
+                            onOpenSettings = {
+
+                                wakeSettingsVisible = true
+                            }
+                        )
+
+                        SaveStatusBar(
+                            saving = savingStatus,
+                            message = statusSaveMessage
                         )
 
 
@@ -1892,6 +2208,20 @@ fun DashboardScreen(
                         // Schedule transit briefing + live bus + favorites
                         // (shares one repository and one polling effect)
                         // -------------------------------------
+
+                        TransitMemoCard(
+                            settings = data.transit,
+
+                            saving = savingStatus,
+
+                            onSave = { home, memo ->
+
+                                saveTransitMemo(
+                                    home = home,
+                                    memo = memo
+                                )
+                            }
+                        )
 
                         TransitTripBriefingSection(
                             calendar = calendar,
@@ -1924,8 +2254,28 @@ fun DashboardScreen(
                         // -------------------------------------
 
                         MoneySection(
-                            items =
-                                data.money
+                            items = data.money,
+
+                            onEdit = { index ->
+
+                                if (!savingStatus) {
+
+                                    val item =
+                                        data.money.getOrNull(index)
+
+                                    if (item != null) {
+
+                                        editingMoneyIndex = index
+                                        editingMoneyItem = item
+                                        statusSaveMessage = null
+                                    }
+                                }
+                            }
+                        )
+
+                        SaveStatusBar(
+                            saving = savingStatus,
+                            message = statusSaveMessage
                         )
                     }
 
@@ -2093,6 +2443,61 @@ fun DashboardScreen(
             },
 
             onDelete = deleteAction
+        )
+    }
+
+    // ---------------------------------------------------------
+    // 기상 알람 설정 다이얼로그
+    // ---------------------------------------------------------
+
+    if (wakeSettingsVisible) {
+
+        WakeAlarmSettingsDialog(
+            localEnabled = localWakeEnabled,
+
+            settings = data.wakeAlarm,
+
+            onDismiss = {
+
+                wakeSettingsVisible = false
+            },
+
+            onSave = { deviceEnabled, serverEnabled, prepMinutes ->
+
+                saveWakeAlarmSettings(
+                    deviceEnabled = deviceEnabled,
+                    serverEnabled = serverEnabled,
+                    prepMinutes = prepMinutes
+                )
+            }
+        )
+    }
+
+    // ---------------------------------------------------------
+    // 금전 항목 편집 다이얼로그
+    // ---------------------------------------------------------
+
+    val moneyTarget = editingMoneyItem
+    val moneyIndex = editingMoneyIndex
+
+    if (moneyTarget != null && moneyIndex != null) {
+
+        MoneyItemDialog(
+            initial = moneyTarget,
+
+            onDismiss = {
+
+                editingMoneyItem = null
+                editingMoneyIndex = null
+            },
+
+            onSave = { updated ->
+
+                saveMoneyItem(
+                    index = moneyIndex,
+                    updated = updated
+                )
+            }
         )
     }
 
