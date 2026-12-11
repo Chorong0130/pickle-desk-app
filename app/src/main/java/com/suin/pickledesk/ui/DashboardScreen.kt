@@ -2,6 +2,8 @@ package com.suin.pickledesk.ui
 
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
@@ -62,6 +64,8 @@ import com.suin.pickledesk.data.SpotifyAuthManager
 import com.suin.pickledesk.data.SpotifyPlaybackAction
 import com.suin.pickledesk.data.SpotifyRepository
 import com.suin.pickledesk.data.StatusRepository
+import com.suin.pickledesk.data.WakeAlarmPlanner
+import com.suin.pickledesk.data.WakeAlarmScheduler
 import com.suin.pickledesk.data.WeatherRepository
 import com.suin.pickledesk.data.WeatherState
 import com.suin.pickledesk.media.LocalMediaRepository
@@ -261,6 +265,36 @@ fun DashboardScreen(
 
         mutableStateOf(false)
     }
+
+
+    // ---------------------------------------------------------
+    // 자동 기상 알람 상태
+    // ---------------------------------------------------------
+
+    var wakeAlarmEnabled by remember {
+
+        mutableStateOf(
+            WakeAlarmScheduler.isEnabled(context)
+        )
+    }
+
+    var wakeAlarmState by remember {
+
+        mutableStateOf(
+            WakeAlarmScheduler.getState(context)
+        )
+    }
+
+    var exactAlarmAllowed by remember {
+
+        mutableStateOf(
+            WakeAlarmScheduler
+                .canScheduleExactAlarms(context)
+        )
+    }
+
+    val wakeAlarmScope =
+        rememberCoroutineScope()
 
 
     // ---------------------------------------------------------
@@ -589,6 +623,44 @@ fun DashboardScreen(
 
 
     // ---------------------------------------------------------
+    // 자동 기상 알람 재계산
+    //
+    // 일정과 이동 브리핑이 바뀔 때마다 가장 가까운
+    // 출발 시각 - 60분(30분 단위 내림)을 다시 잡는다.
+    // ---------------------------------------------------------
+
+    suspend fun refreshWakeAlarm() {
+
+        val schedule =
+            snapshot.data.schedule
+
+        val calendarSnapshot =
+            calendar
+
+        val next = withContext(
+            Dispatchers.IO
+        ) {
+
+            WakeAlarmPlanner.sync(
+                context = context,
+                prefs = prefs,
+                calendar = calendarSnapshot,
+                schedule = schedule
+            )
+        }
+
+        wakeAlarmState = next
+
+        wakeAlarmEnabled =
+            WakeAlarmScheduler.isEnabled(context)
+
+        exactAlarmAllowed =
+            WakeAlarmScheduler
+                .canScheduleExactAlarms(context)
+    }
+
+
+    // ---------------------------------------------------------
     // Lifecycle-bound dashboard polling
     // ---------------------------------------------------------
 
@@ -766,6 +838,23 @@ fun DashboardScreen(
 
             refreshCalendar()
         }
+    }
+
+
+    // ---------------------------------------------------------
+    // 자동 기상 알람 동기화
+    //
+    // 캘린더 스냅샷이나 일정이 갱신될 때마다
+    // 다음 기상 알람을 다시 맞춘다.
+    // ---------------------------------------------------------
+
+    LaunchedEffect(
+        calendar,
+        data.schedule,
+        wakeAlarmEnabled
+    ) {
+
+        refreshWakeAlarm()
     }
 
 
@@ -1030,6 +1119,76 @@ fun DashboardScreen(
 
             url = "https://open.spotify.com/"
         )
+    }
+
+
+    // ---------------------------------------------------------
+    // 자동 기상 알람: 정확한 알람 권한 설정 열기
+    // ---------------------------------------------------------
+
+    val onOpenExactAlarmSettings: () -> Unit = {
+
+        val opened = if (
+            Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.S
+        ) {
+
+            try {
+
+                context.startActivity(
+                    Intent(
+                        Settings
+                            .ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+
+                        Uri.fromParts(
+                            "package",
+                            context.packageName,
+                            null
+                        )
+                    ).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                    )
+                )
+
+                true
+
+            } catch (e: Exception) {
+
+                Log.w(
+                    TAG,
+                    "No exact alarm settings",
+                    e
+                )
+
+                false
+            }
+
+        } else {
+
+            true
+        }
+
+        if (!opened) {
+
+            try {
+
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_SETTINGS
+                    ).addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                    )
+                )
+
+            } catch (e: Exception) {
+
+                Log.w(
+                    TAG,
+                    "No settings screen",
+                    e
+                )
+            }
+        }
     }
 
 
@@ -1392,6 +1551,42 @@ fun DashboardScreen(
 
                                 settingsVisible = true
                             }
+                        )
+
+
+                        // -------------------------------------
+                        // 자동 기상 알람
+                        // -------------------------------------
+
+                        WakeAlarmCard(
+                            state = wakeAlarmState,
+
+                            enabled = wakeAlarmEnabled,
+
+                            exactAlarmAllowed =
+                                exactAlarmAllowed,
+
+                            onEnabledChange = { enabled ->
+
+                                WakeAlarmScheduler.setEnabled(
+                                    context,
+                                    enabled
+                                )
+
+                                wakeAlarmEnabled = enabled
+
+                                wakeAlarmState =
+                                    WakeAlarmScheduler
+                                        .getState(context)
+
+                                wakeAlarmScope.launch {
+
+                                    refreshWakeAlarm()
+                                }
+                            },
+
+                            onOpenExactAlarmSettings =
+                                onOpenExactAlarmSettings
                         )
 
 

@@ -5,6 +5,31 @@
     <uses-permission
         android:name="android.permission.INTERNET" />
 
+    <!-- 자동 기상 알람: 정확한 알람·화면 켜기·잠금화면 위 표시 -->
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
+    <uses-permission
+        android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+    <uses-permission
+        android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <uses-permission
+        android:name="android.permission.WAKE_LOCK" />
+
+    <uses-permission
+        android:name="android.permission.VIBRATE" />
+
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE" />
+
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+
+    <uses-permission
+        android:name="android.permission.POST_NOTIFICATIONS" />
+
     <!-- Calendar read/write -->
     <uses-permission
         android:name="android.permission.READ_CALENDAR" />
@@ -141,6 +166,37 @@
             </intent-filter>
 
         </activity>
+
+        <!-- 자동 기상 알람 -->
+        <receiver
+            android:name=".data.WakeAlarmReceiver"
+            android:enabled="true"
+            android:exported="true">
+
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+
+        </receiver>
+
+        <service
+            android:name=".data.WakeAlarmService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"
+            android:stopWithTask="false" />
+
+        <activity
+            android:name=".ui.WakeAlarmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity="com.suin.pickledesk.wakealarm"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <service
             android:name=".media.DeskMediaListenerService"

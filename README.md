@@ -67,7 +67,7 @@ _부트로더 우회 → 커스텀 ROM → 네이티브 앱 → 집 PC 홈서버
 | --- | --- | --- |
 | **홈** | 초 단위 시계, 히어로 상태(서버 연결·갱신 상태), **오늘 날씨**(최고/최저·강수확률·우산 배지·오전/오후/밤 요약) | 아무것도 안 해도 "지금 몇 시인지, 오늘 우산이 필요한지"가 보여야 한다 |
 | **일정** | D-Day, 원격 일정 + 기기 캘린더 일정 병합, `＋ 일정` 등록, 내 D-Day 추가·삭제 | 읽기 전용이 아니라 **앱에서 바로 등록**할 수 있어야 실제로 쓴다 |
-| **이동** | 다음 일정 기반 **이동 브리핑**(출발까지 남은 시간 + 실시간 도착), 자주 타는 정류장·노선 | 캘린더 제목·장소 키워드로 정류장을 자동 매칭 |
+| **이동** | 다음 일정 기반 **이동 브리핑**(출발까지 남은 시간 + 실시간 도착), **자동 기상 알람**, 자주 타는 정류장·노선 | 캘린더 제목·장소 키워드로 정류장을 자동 매칭 |
 | **돈** | 핵심 현황 카드(잔고 요약 등 서버가 내려주는 값) | 민감한 원장은 두지 않고 **요약만** 표시 |
 | **감시·음악** | 부재중 방범 CCTV(최근 3건 + 전체화면 상세), 지금 재생 중, 최애곡, 재생 제어 | 카메라는 감시 중에만 켠다 |
 
@@ -456,7 +456,19 @@ server\start-tunnel.bat
 - `legs[].stopId`는 서울버스 정류장 `arsId`입니다. 이 값으로 이동 탭의 **실시간 버스** 카드가 해당 정류장·노선의 도착 정보를 자동 조회합니다(즐겨찾기에 같은 정류장·노선이 있으면 그것을 사용).
 - 실제 정류장 ID·주소는 코드가 아니라 `status.json`에만 넣으세요. 이 저장소의 예시 값은 `00000`처럼 일반화되어 있습니다.
 
-### 3-5. ChatGPT에게 일 시키는 법
+### 3-5. 자동 기상 알람
+
+이동 탭 맨 위 카드가 **가장 가까운 일정의 출발 권장 시각에서 준비시간 60분을 뺀 시각**을 30분 단위로 내림해 알람을 맞춥니다. 예를 들어 `07:42 출발`이면 `06:42 → 06:30`에 울립니다.
+
+- `AlarmManager.setAlarmClock()` + **고정 PendingIntent(requestCode 731642)** 로 알람을 1건만 유지합니다. 일정이나 출발 시각이 바뀌면 같은 자리를 덮어쓰므로 알람이 쌓이지 않습니다. 시스템 시계 앱에 `SET_ALARM` 인텐트를 매번 보내는 방식과의 차이가 여기입니다.
+- 캘린더 스냅샷이 갱신될 때마다(`DashboardScreen` 의 `LaunchedEffect`) 다음 일정 기준으로 다시 계산하고, 부팅(`BOOT_COMPLETED`)·정확한 알람 권한 변경·알람 종료 직후에도 `WakeAlarmPlanner.rescheduleAsync()` 로 이어서 잡습니다.
+- 울릴 때는 포그라운드 서비스(`WakeAlarmService`)가 `USAGE_ALARM` 으로 기본 알람음을 반복 재생하고 진동을 걸며, 전체화면 알림이 잠금화면 위에 `WakeAlarmActivity` 를 띄웁니다. 화면에는 `알람 끄기` / `10분 뒤 다시` 두 버튼만 둡니다.
+- 정확한 알람 권한이 없으면(Android 12+ `canScheduleExactAlarms()`) `setAndAllowWhileIdle()` 로 대체 등록하고 카드에 경고와 설정 바로가기를 보여 줍니다. 이 경우 예약 시각이 밀릴 수 있습니다.
+- 카드의 스위치를 끄면 `WakeAlarmScheduler.setEnabled(false)` → 예약 취소이고, 다시 켜면 다음 일정으로 바로 잡힙니다.
+
+관련 파일: `data/WakeAlarmScheduler.kt`(시각 계산·예약·상태 저장), `data/WakeAlarmPlanner.kt`(어떤 일정을 잡을지 계산), `data/WakeAlarmReceiver.kt`(수신·서비스·알림), `ui/WakeAlarmActivity.kt`(전체화면 알람), `ui/WakeAlarmCard.kt`(이동 탭 카드).
+
+### 3-6. ChatGPT에게 일 시키는 법
 
 **좋은 요청의 형태**
 
@@ -480,7 +492,7 @@ server\start-tunnel.bat
 - "개인정보를 코드에 넣지 마"는 말은 잘 안 지켜집니다. **AI가 만든 코드에서 주소·토큰을 직접 검색**해서 빼내세요. → [4장](#4-환경변수--보안-구조)
 - API 키를 프롬프트에 붙여 넣지 마세요. 필요한 건 "이 변수 이름으로 읽는다"는 사실뿐입니다.
 
-### 3-6. 빌드하고 설치하기
+### 3-7. 빌드하고 설치하기
 
 ```bash
 # 빌드 (JDK 17, Android SDK 34)
@@ -663,12 +675,15 @@ pickle-desk-app/
 │   │   │   ├── CalendarRepository.kt    Instances 조회·Events 삽입
 │   │   │   ├── CustomItemsRepository.kt 내 D-Day 영구 저장
 │   │   │   ├── TransitRepository.kt     버스·지하철·TAGO·일정 매칭
+│   │   │   ├── WakeAlarmScheduler.kt    기상 시각 계산·단일 알람 예약·상태
+│   │   │   ├── WakeAlarmPlanner.kt      어떤 일정을 잡을지 계산·재예약
+│   │   │   ├── WakeAlarmReceiver.kt     알람 수신·포그라운드 알람 서비스·알림
 │   │   │   ├── CctvRepository.kt        부재중 방범(CameraX·BT 근접)
 │   │   │   ├── SpotifyAuthManager.kt    OAuth PKCE (Client Secret 없음)
 │   │   │   ├── SpotifyRepository.kt     현재/최근 재생·재생 제어
 │   │   │   └── Prefs.kt                 설정·캐시·토큰 저장
 │   │   ├── media/                       NotificationListenerService·로컬 MediaSession
-│   │   └── ui/                          Dashboard·Calendar·Transit·Cctv·Settings
+│   │   └── ui/                          Dashboard·Calendar·Transit·WakeAlarm·Cctv·Settings
 │   ├── assets/status.example.json       내장 기본 데이터(BUILT-IN)
 │   └── res/                             색·문자열·아이콘
 ├── server/                              집 PC 홈서버 (Python 표준 라이브러리만)

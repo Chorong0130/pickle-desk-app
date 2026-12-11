@@ -142,6 +142,23 @@ class MainActivity : ComponentActivity() {
 
 
     // ---------------------------------------------------------
+    // 알림 권한 (Android 13+) — 자동 기상 알람 알림에 필요
+    // ---------------------------------------------------------
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+
+            Log.d(
+                TAG,
+                "Notification permission granted: " +
+                    granted
+            )
+        }
+
+
+    // ---------------------------------------------------------
     // Calendar runtime permission launcher
     // ---------------------------------------------------------
 
@@ -296,6 +313,24 @@ class MainActivity : ComponentActivity() {
 
         hasCalendarPermission =
             hasCalendarPermissions()
+
+
+        // -----------------------------------------------------
+        // 자동 기상 알람 알림 권한
+        // -----------------------------------------------------
+
+        if (
+            Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+
+            notificationPermissionLauncher.launch(
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
 
 
         // -----------------------------------------------------
