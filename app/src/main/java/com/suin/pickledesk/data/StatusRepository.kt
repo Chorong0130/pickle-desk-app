@@ -114,7 +114,7 @@ class StatusRepository(
   companion object {
     private const val TAG = "StatusRepository"
 
-    const val REFRESH_INTERVAL_MS = 5 * 60 * 1000L
+    const val REFRESH_INTERVAL_MS = 30_000L
   }
 
   private val appContext = context.applicationContext

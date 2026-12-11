@@ -1,6 +1,7 @@
 package com.suin.pickledesk.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -55,7 +56,8 @@ private data class ScheduleDisplayItem(
     val title: String,
     val subtitle: String,
     val deviceEvent: Boolean,
-    val fallbackDate: String = ""
+    val fallbackDate: String = "",
+    val remote: ScheduleItem? = null
 )
 
 
@@ -87,7 +89,9 @@ fun ScheduleCalendarSection(
         allDay: Boolean,
         notes: String,
         calendarId: Long?
-    ) -> Unit
+    ) -> Unit,
+    onAddRemote: () -> Unit = {},
+    onEditRemote: (ScheduleItem) -> Unit = {}
 ) {
 
     var addDialogVisible by remember {
@@ -114,24 +118,46 @@ fun ScheduleCalendarSection(
 
         trailing = {
 
-            TextButton(
-                onClick = {
+            Row(
+                verticalAlignment =
+                    Alignment.CenterVertically,
 
-                    addDialogVisible = true
-                }
+                horizontalArrangement =
+                    Arrangement.spacedBy(4.dp)
             ) {
 
-                Text(
-                    text = stringResource(
-                        R.string.calendar_add_event
-                    ),
+                TextButton(
+                    onClick = {
 
-                    color = DeskColors.Blue,
+                        addDialogVisible = true
+                    }
+                ) {
 
-                    fontSize = 12.sp,
+                    Text(
+                        text = "+ 캘린더",
 
-                    fontWeight = FontWeight.SemiBold
-                )
+                        color = DeskColors.TextSecondary,
+
+                        fontSize = 12.sp,
+
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                TextButton(
+                    onClick = onAddRemote
+                ) {
+
+                    Text(
+                        text = "+ 일정",
+
+                        color = DeskColors.Blue,
+
+                        fontSize = 12.sp,
+
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     ) {
@@ -204,7 +230,15 @@ fun ScheduleCalendarSection(
                     item ->
 
                     CalendarScheduleRow(
-                        item = item
+                        item = item,
+
+                        onEdit = item.remote?.let {
+                            remote ->
+
+                            {
+                                onEditRemote(remote)
+                            }
+                        }
                     )
 
                     if (
@@ -327,7 +361,8 @@ private fun CalendarPermissionPanel(
 
 @Composable
 private fun CalendarScheduleRow(
-    item: ScheduleDisplayItem
+    item: ScheduleDisplayItem,
+    onEdit: (() -> Unit)? = null
 ) {
 
     val beginMillis =
@@ -398,6 +433,12 @@ private fun CalendarScheduleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(
+                enabled = onEdit != null
+            ) {
+
+                onEdit?.invoke()
+            }
             .padding(
                 horizontal = 2.dp,
                 vertical = 10.dp
@@ -480,6 +521,26 @@ private fun CalendarScheduleRow(
                 color =
                     DeskColors.Blue
             )
+        }
+
+        if (onEdit != null) {
+
+            TextButton(
+                onClick = {
+                    onEdit.invoke()
+                }
+            ) {
+
+                Text(
+                    text = "수정",
+
+                    color = DeskColors.Blue,
+
+                    fontSize = 12.sp,
+
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }
@@ -1157,7 +1218,10 @@ private fun mergeScheduleItems(
                     false,
 
                 fallbackDate =
-                    item.date
+                    item.date,
+
+                remote =
+                    item
             )
         )
     }

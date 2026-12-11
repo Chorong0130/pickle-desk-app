@@ -59,6 +59,17 @@ data class MusicItem(
     val spotifyUrl: String = ""
 )
 
+data class WakeAlarmSettings(
+    val enabled: Boolean = true,
+    val prepMinutes: Int = 60
+)
+
+data class TransitStatusSettings(
+    val home: String = "",
+    val memo: String = "",
+    val favoritesJson: String = ""
+)
+
 data class StatusData(
     val updatedLabel: String = "",
     val updatedAt: String = "",
@@ -69,7 +80,11 @@ data class StatusData(
     val schedule: List<ScheduleItem> = emptyList(),
     val checklist: List<ChecklistItem> = emptyList(),
     val music: List<MusicItem> = emptyList(),
-    val phoneAtHome: Boolean? = null
+    val phoneAtHome: Boolean? = null,
+    val wakeAlarm: WakeAlarmSettings =
+        WakeAlarmSettings(),
+    val transit: TransitStatusSettings =
+        TransitStatusSettings()
 )
 
 enum class DataSource {
@@ -239,7 +254,46 @@ object StatusParser {
     ): StatusData {
         val root = JSONObject(raw)
 
+        val wakeAlarmObject =
+            root.optJSONObject("wakeAlarm")
+
+        val transitObject =
+            root.optJSONObject("transit")
+
+        val wakeAlarmSettings =
+            WakeAlarmSettings(
+                enabled = wakeAlarmObject
+                    ?.optBoolean("enabled", true)
+                    ?: true,
+
+                prepMinutes = (
+                    wakeAlarmObject
+                        ?.optInt("prepMinutes", 60)
+                        ?: 60
+                ).coerceIn(1, 240)
+            )
+
+        val transitSettings =
+            TransitStatusSettings(
+                home = transitObject
+                    ?.safeString("home")
+                    .orEmpty(),
+
+                memo = transitObject
+                    ?.safeString("memo")
+                    .orEmpty(),
+
+                favoritesJson = transitObject
+                    ?.optJSONArray("favorites")
+                    ?.toString()
+                    .orEmpty()
+            )
+
         return StatusData(
+            wakeAlarm = wakeAlarmSettings,
+
+            transit = transitSettings,
+
             updatedLabel = root.safeString(
                 "updated_label",
                 defaults.updatedLabel

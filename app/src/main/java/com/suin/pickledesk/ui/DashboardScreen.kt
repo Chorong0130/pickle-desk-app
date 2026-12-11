@@ -64,6 +64,13 @@ import com.suin.pickledesk.data.SpotifyAuthManager
 import com.suin.pickledesk.data.SpotifyPlaybackAction
 import com.suin.pickledesk.data.SpotifyRepository
 import com.suin.pickledesk.data.StatusRepository
+import com.suin.pickledesk.data.StatusEditor
+import com.suin.pickledesk.data.SaveOutcome
+import com.suin.pickledesk.data.ScheduleItem
+import com.suin.pickledesk.data.DataSource
+import com.suin.pickledesk.data.setScheduleItem
+import com.suin.pickledesk.data.removeScheduleItem
+import org.json.JSONObject
 import com.suin.pickledesk.data.WakeAlarmPlanner
 import com.suin.pickledesk.data.WakeAlarmScheduler
 import com.suin.pickledesk.data.WeatherRepository
@@ -81,6 +88,60 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 
 private const val LOCAL_MEDIA_POLL_MS = 3_000L
+
+/**
+ * 화면에서 선택한 일정의 index를
+ * 최신 서버 JSON 기준으로 다시 확인한다.
+ */
+private fun resolveRemoteScheduleIndex(
+    root: JSONObject,
+    original: ScheduleItem,
+    preferredIndex: Int
+): Int {
+
+    val schedule = root.optJSONArray("schedule")
+
+    requireNotNull(schedule) {
+        "서버 일정 목록이 변경되었어요"
+    }
+
+    val matches = mutableListOf<Int>()
+
+    for (index in 0 until schedule.length()) {
+
+        val item =
+            schedule.optJSONObject(index) ?: continue
+
+        val sameDate =
+            item.optString("date") == original.date
+
+        val sameTitle =
+            item.optString("title") == original.title
+
+        val sameSub =
+            item.optString("sub") == original.sub
+
+        if (sameDate && sameTitle && sameSub) {
+            matches.add(index)
+        }
+    }
+
+    require(matches.isNotEmpty()) {
+        "일정이 변경되었어요. 다시 선택해 주세요."
+    }
+
+    // 내용이 완전히 같은 일정이 여러 개면
+    // 잘못된 항목을 고칠 수 있다.
+    require(matches.size == 1) {
+        "동일한 일정이 여러 개 있어요"
+    }
+
+    return if (matches.contains(preferredIndex)) {
+        preferredIndex
+    } else {
+        matches.single()
+    }
+}
 
 private const val SPOTIFY_POLL_MS = 15_000L
 
@@ -409,6 +470,49 @@ fun DashboardScreen(
     val customDdays by customItemsRepository.ddays
         .collectAsState()
 
+    // ---------------------------------------------------------
+    // Remote status.json editor state
+    // ---------------------------------------------------------
+
+    val statusEditor = remember(prefs) {
+
+        StatusEditor(prefs)
+    }
+
+    val statusEditorScope =
+        rememberCoroutineScope()
+
+    // 저장과 자동 갱신 사이의 경쟁 조건 방지.
+    val statusEditMutex = remember {
+
+        Mutex()
+    }
+
+    var savingStatus by remember {
+
+        mutableStateOf(false)
+    }
+
+    var statusSaveMessage by remember {
+
+        mutableStateOf<String?>(null)
+    }
+
+    var scheduleDialogVisible by remember {
+
+        mutableStateOf(false)
+    }
+
+    var editingSchedule by remember {
+
+        mutableStateOf<ScheduleItem?>(null)
+    }
+
+    var wakeAlarmRefreshVersion by remember {
+
+        mutableStateOf(0)
+    }
+
     val data =
         snapshot.data
 
@@ -707,16 +811,19 @@ fun DashboardScreen(
 
                 while (true) {
 
-                    refreshing = true
+                    statusEditMutex.withLock {
 
-                    try {
+                        refreshing = true
 
-                        snapshot =
-                            statusRepository.refresh()
+                        try {
 
-                    } finally {
+                            snapshot =
+                                statusRepository.refresh()
 
-                        refreshing = false
+                        } finally {
+
+                            refreshing = false
+                        }
                     }
 
                     withTimeoutOrNull(
@@ -1398,6 +1505,172 @@ fun DashboardScreen(
     // Dashboard UI
     // ---------------------------------------------------------
 
+    // ---------------------------------------------------------
+    // Remote schedule mutation
+    // ---------------------------------------------------------
+
+    fun submitRemoteSchedule(
+        original: ScheduleItem?,
+        replacement: ScheduleItem?
+    ) {
+
+        if (savingStatus) {
+            return
+        }
+
+        if (original == null && replacement == null) {
+
+            statusSaveMessage = "잘못된 일정 요청이에요"
+            return
+        }
+
+        // 코루틴 시작 전에 즉시 설정해 연속 터치를 막는다.
+        savingStatus = true
+        statusSaveMessage = null
+
+        statusEditorScope.launch {
+
+            try {
+
+                statusEditMutex.withLock {
+
+                    val originalIndex = original?.let { target ->
+
+                        val schedules =
+                            snapshot.data.schedule
+
+                        val referenceIndex =
+                            schedules.indexOfFirst {
+                                it === target
+                            }
+
+                        if (referenceIndex >= 0) {
+                            referenceIndex
+                        } else {
+                            schedules.indexOf(target)
+                        }
+                    }
+
+                    if (
+                        originalIndex != null &&
+                        originalIndex < 0
+                    ) {
+
+                        statusSaveMessage =
+                            "일정이 변경되었어요. " +
+                                "다시 선택해 주세요."
+
+                        return@withLock
+                    }
+
+                    val outcome = statusEditor.edit { root ->
+
+                        val serverIndex = if (original != null) {
+
+                            resolveRemoteScheduleIndex(
+                                root = root,
+                                original = original,
+                                preferredIndex =
+                                    originalIndex ?: -1
+                            )
+
+                        } else {
+
+                            null
+                        }
+
+                        if (replacement == null) {
+
+                            removeScheduleItem(
+                                root = root,
+                                index = requireNotNull(serverIndex)
+                            )
+
+                        } else {
+
+                            setScheduleItem(
+                                root = root,
+                                index = serverIndex,
+                                date = replacement.date,
+                                title = replacement.title,
+                                sub = replacement.sub,
+                                keepTransit = original != null
+                            )
+                        }
+                    }
+
+                    when (outcome) {
+
+                        is SaveOutcome.Success -> {
+
+                            snapshot = snapshot.copy(
+                                data = outcome.data,
+                                source = DataSource.REMOTE,
+                                fetchedAt =
+                                    System.currentTimeMillis()
+                            )
+
+                            wakeAlarmRefreshVersion += 1
+
+                            statusSaveMessage = when {
+
+                                replacement == null ->
+                                    "일정을 삭제했어요"
+
+                                original == null ->
+                                    "일정을 추가했어요"
+
+                                else ->
+                                    "일정을 수정했어요"
+                            }
+                        }
+
+                        is SaveOutcome.Failure -> {
+
+                            statusSaveMessage = outcome.message
+                        }
+                    }
+                }
+
+            } catch (e: CancellationException) {
+
+                throw e
+
+            } catch (e: Exception) {
+
+                statusSaveMessage =
+                    "일정을 저장하지 못했어요"
+
+            } finally {
+
+                savingStatus = false
+            }
+        }
+    }
+
+    // snapshot 변경이 Compose에 반영된 뒤
+    // 새로운 일정 데이터로 알람을 다시 맞춘다.
+    LaunchedEffect(wakeAlarmRefreshVersion) {
+
+        if (wakeAlarmRefreshVersion > 0) {
+
+            try {
+
+                refreshWakeAlarm()
+
+            } catch (e: CancellationException) {
+
+                throw e
+
+            } catch (e: Exception) {
+
+                statusSaveMessage =
+                    "${statusSaveMessage.orEmpty()} · " +
+                        "기상 알람 갱신 실패"
+            }
+        }
+    }
+
     Scaffold(
         containerColor =
             DeskColors.Background,
@@ -1520,7 +1793,32 @@ fun DashboardScreen(
                                 onRequestCalendarPermissions,
 
                             onAddEvent =
-                                onAddCalendarEvent
+                                onAddCalendarEvent,
+
+                            onAddRemote = {
+
+                                if (!savingStatus) {
+
+                                    editingSchedule = null
+                                    statusSaveMessage = null
+                                    scheduleDialogVisible = true
+                                }
+                            },
+
+                            onEditRemote = { item ->
+
+                                if (!savingStatus) {
+
+                                    editingSchedule = item
+                                    statusSaveMessage = null
+                                    scheduleDialogVisible = true
+                                }
+                            }
+                        )
+
+                        SaveStatusBar(
+                            saving = savingStatus,
+                            message = statusSaveMessage
                         )
 
 
@@ -1757,6 +2055,46 @@ fun DashboardScreen(
     // ---------------------------------------------------------
     // Existing settings dialog
     // ---------------------------------------------------------
+
+    // ---------------------------------------------------------
+    // Remote schedule add/edit dialog
+    // ---------------------------------------------------------
+
+    if (scheduleDialogVisible) {
+
+        val original = editingSchedule
+
+        val deleteAction: (() -> Unit)? =
+            original?.let { item ->
+
+                {
+                    submitRemoteSchedule(
+                        original = item,
+                        replacement = null
+                    )
+                }
+            }
+
+        ScheduleItemDialog(
+            initial = original,
+
+            onDismiss = {
+
+                scheduleDialogVisible = false
+                editingSchedule = null
+            },
+
+            onSave = { updated ->
+
+                submitRemoteSchedule(
+                    original = original,
+                    replacement = updated
+                )
+            },
+
+            onDelete = deleteAction
+        )
+    }
 
     if (settingsVisible) {
 
