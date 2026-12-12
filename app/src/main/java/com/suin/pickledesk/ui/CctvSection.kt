@@ -1,5 +1,10 @@
 package com.suin.pickledesk.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import com.suin.pickledesk.BuildConfig
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.runtime.DisposableEffect
@@ -44,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,9 +81,7 @@ fun CctvSection(
     onRefreshDevices: () -> Unit,
     onRequestCameraPermission: () -> Unit,
     onRequestBluetoothPermission: () -> Unit,
-    repository: CctvRepository? = null,
-    alertEnabled: Boolean = false,
-    onAlertEnabledChange: (Boolean) -> Unit = {}
+    repository: CctvRepository? = null
 ) {
 
     var showDeviceDialog by remember {
@@ -145,11 +149,8 @@ fun CctvSection(
                 Text("실시간 라이브 보기")
             }
             if (state.liveActive) Text(if (state.monitoring && state.cameraRunning) "라이브 요청 · 송출 ${state.liveFrames}장" else "라이브 요청 대기 · 감시 OFF", color = DeskColors.Green)
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("감지 알림 받기", modifier = Modifier.weight(1f), color = DeskColors.TextPrimary)
-                Switch(checked = alertEnabled, onCheckedChange = onAlertEnabledChange, colors = cctvSwitchColors())
-            }
         }
+        CctvNtfyCard()
         if (!state.cameraPermissionGranted) {
 
             CctvPermissionItem(
@@ -908,6 +909,116 @@ fun CctvSection(
                 showDeviceDialog = false
             }
         )
+    }
+}
+
+// -------------------------------------------------------------
+// CCTV 감지 알림 안내
+// -------------------------------------------------------------
+
+/**
+ * 서버에서 발송하는 CCTV 감지 알림의 구독을 안내한다.
+ *
+ * 토픽은 local.properties에서 빌드 시 주입되며,
+ * 관제탑 앱은 별도의 알림 수신 서비스를 실행하지 않는다.
+ */
+@Composable
+private fun CctvNtfyCard() {
+
+    val context = LocalContext.current
+
+    val topic = remember { BuildConfig.CCTV_NTFY_TOPIC.trim() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                color = DeskColors.SurfaceVariant,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .border(
+                width = 1.dp,
+                color = DeskColors.Border,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+
+        Text(
+            text = "CCTV 감지 알림",
+            color = DeskColors.TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+
+        Text(
+            text = "CCTV 감지 알림은 ntfy 앱으로 받습니다",
+            color = DeskColors.TextSecondary,
+            fontSize = 13.sp,
+            lineHeight = 19.sp
+        )
+
+        if (topic.isNotBlank()) {
+
+            Text(
+                text = "토픽: $topic",
+                color = DeskColors.TextSecondary,
+                fontSize = 11.sp,
+                lineHeight = 16.sp
+            )
+
+            OutlinedButton(
+                onClick = {
+
+                    val encodedTopic = Uri.encode(topic)
+                    val appUri = Uri.parse(
+                        "ntfy://ntfy.sh/$encodedTopic"
+                    )
+                    val webUri = Uri.parse(
+                        "https://ntfy.sh/$encodedTopic"
+                    )
+
+                    try {
+                        // ntfy 앱에서 해당 토픽을 연다.
+                        context.startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                appUri
+                            )
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        // ntfy 앱이 없으면 웹 페이지를 연다.
+                        try {
+                            context.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    webUri
+                                )
+                            )
+                        } catch (_: ActivityNotFoundException) {
+                            Toast.makeText(
+                                context,
+                                "ntfy 앱 또는 브라우저를 설치해 주세요.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(text = "ntfy에서 열기")
+            }
+
+        } else {
+
+            Text(
+                text = "local.properties 의 CCTV_NTFY_TOPIC 을 설정하세요",
+                color = DeskColors.Yellow,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+        }
     }
 }
 

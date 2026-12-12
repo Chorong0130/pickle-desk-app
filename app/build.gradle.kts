@@ -166,6 +166,14 @@ android {
             buildConfigString("DESK_NTFY_TOPIC")
         )
 
+        // CCTV 감지 알림 전용 ntfy 토픽.
+        // 서버 터널 주소 조회용 토픽과 별도로 사용한다.
+        buildConfigField(
+            "String",
+            "CCTV_NTFY_TOPIC",
+            buildConfigString("CCTV_NTFY_TOPIC")
+        )
+
         buildConfigField(
             "String",
             "DEFAULT_NTFY_HOST",

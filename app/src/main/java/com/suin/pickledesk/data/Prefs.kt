@@ -265,12 +265,6 @@ class Prefs(context: Context) {
   var nightModeBrightness: String
     get() = settings.getString("night_mode_brightness", "0.02") ?: "0.02"
     set(value) { settings.edit().putString("night_mode_brightness", value).apply() }
-  var cctvAlertEnabled: Boolean
-    get() = settings.getBoolean("cctv_alert_enabled", android.os.Build.MODEL.startsWith("SM-"))
-    set(value) { settings.edit().putBoolean("cctv_alert_enabled", value).apply() }
-  var cctvAlertLastSeen: String
-    get() = settings.getString("cctv_alert_last_seen", "").orEmpty()
-    set(value) { settings.edit().putString("cctv_alert_last_seen", value).apply() }
 
   // ------------------------------------------------------
   // Spotify

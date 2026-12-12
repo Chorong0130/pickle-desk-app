@@ -43,6 +43,7 @@ import time
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from cctv_notify import CctvNotifier
 
 
 KST = timezone(timedelta(hours=9))
@@ -280,6 +281,11 @@ class RemoteBridge:
 
         # 동일 브리지 인스턴스 내 파일 쓰기 작업의 동시 충돌을 방지한다.
         self._write_lock = threading.RLock()
+
+        # CCTV 이벤트 비동기 푸시 알림 관리자
+        self._cctv_notifier = CctvNotifier(
+            config=self._config
+        )
 
     @property
     def allow_shell(self) -> bool:
@@ -1978,7 +1984,8 @@ finally {
         timestamp=None,
         score=None,
         note=None,
-        image_base64=None
+        image_base64=None,
+        test=False
     ) -> dict:
         """CCTV 움직임 이벤트의 JPEG과 로그를 저장한다.
 
@@ -2325,11 +2332,21 @@ finally {
                     except OSError:
                         pass
 
+        # JPEG 및 events.jsonl 저장이 모두 성공한 경우에만
+        # 별도의 데몬 스레드에서 푸시 알림을 발송한다.
+        notify_result = self._cctv_notifier.enqueue(
+            captured_at=captured_at,
+            note=event.get("note"),
+            relative_image=relative_image,
+            test=(test is True)
+        )
+
         return self._response(
             event=event,
             saved=relative_image,
             bytes=len(image_bytes),
             eventsFile=events_file.relative_to(
                 self._base_dir
-            ).as_posix()
+            ).as_posix(),
+            notify=notify_result
         )

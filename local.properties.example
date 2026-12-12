@@ -38,6 +38,13 @@ DESK_NTFY_TOPIC=
 # 예) DESK_NTFY_HOST=DESKTOP-ABC1234
 DESK_NTFY_HOST=
 
+# --- CCTV 감지 알림(ntfy) ------------------------------------------------
+# CCTV 감지 알림 전용 ntfy.sh 토픽.
+# 서버 config.json 의 cctv_ntfy_topic 과 동일하게 설정한다.
+# 터널 주소 조회용 DESK_NTFY_TOPIC 과는 별도로 사용한다.
+# 실제 토픽은 local.properties 에만 입력한다.
+CCTV_NTFY_TOPIC=
+
 # --- 대중교통 API 키 ---------------------------------------------------------
 # 공공데이터포털(data.go.kr) 인증키 — TAGO 버스 도착정보 + 서울 버스(ws.bus.go.kr)
 PUBLIC_DATA_API_KEY=

@@ -2355,7 +2355,8 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
                 timestamp=payload.get("timestamp"),
                 score=payload.get("score"),
                 note=payload.get("note"),
-                image_base64=payload.get("imageBase64")
+                image_base64=payload.get("imageBase64"),
+                test=payload.get("test", False)
             )
 
         raise RemoteError(

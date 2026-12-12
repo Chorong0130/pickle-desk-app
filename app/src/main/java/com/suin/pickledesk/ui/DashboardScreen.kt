@@ -228,8 +228,6 @@ fun DashboardScreen(
     hasCalendarPermission: Boolean,
     onRequestCalendarPermissions: () -> Unit,
     openMonitorRequest: Int = 0,
-    cctvAlertEnabled: Boolean = false,
-    onCctvAlertChange: (Boolean) -> Unit = {},
     nightSleeping: Boolean = false
 ) {
 
@@ -2275,9 +2273,7 @@ fun DashboardScreen(
                                 onRequestCameraPermission,
 
                             onRequestBluetoothPermission = onRequestBluetoothPermission,
-                            repository = cctvRepository,
-                            alertEnabled = cctvAlertEnabled,
-                            onAlertEnabledChange = onCctvAlertChange
+                            repository = cctvRepository
                         )
                         if (!nightSleeping) PcControlCard(pcRepository)
 
