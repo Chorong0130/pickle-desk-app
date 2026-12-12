@@ -13,6 +13,13 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -94,7 +101,12 @@ data class CctvState(
     val lastUploadAt: Long = 0L,
     val targetNearby: Boolean = false,
     val targetDetectedByScan: Boolean = false,
-    val phoneAtHome: Boolean? = null
+    val phoneAtHome: Boolean? = null,
+    val liveActive: Boolean = false,
+    val liveFrames: Long = 0,
+    val lastLiveFrameAt: Long = 0,
+    val liveViewerActive: Boolean = false,
+    val liveError: String? = null
 )
 
 /**
@@ -228,9 +240,9 @@ class CctvRepository(
     val state: StateFlow<CctvState> =
         _state.asStateFlow()
 
-    private var active = false
+    @Volatile private var active = false
 
-    private var destroyed = false
+    @Volatile private var destroyed = false
 
     private var receiverRegistered = false
 
@@ -275,7 +287,7 @@ class CctvRepository(
 
     private var captureInFlight = false
 
-    private var generation = 0L
+    @Volatile private var generation = 0L
 
     private var lastCaptureAt = -CAPTURE_COOLDOWN_MS
 
@@ -313,6 +325,7 @@ class CctvRepository(
         var warmupUntil = 0L
 
         var hits = 0
+        var lastLiveAt = -1000L
     }
 
     // ---------------------------------------------------------
@@ -451,6 +464,7 @@ class CctvRepository(
             }
 
             active = true
+            startLivePolling()
 
             disconnectedSince = null
             aclConnected = null
@@ -473,6 +487,8 @@ class CctvRepository(
             }
 
             active = false
+            stopLivePolling()
+            stopLiveViewer()
 
             handler.removeCallbacks(checkRunnable)
             resetProximityTracking()
@@ -509,6 +525,8 @@ class CctvRepository(
 
             destroyed = true
             active = false
+            stopLivePolling()
+            stopLiveViewer()
 
             handler.removeCallbacks(checkRunnable)
             resetProximityTracking()
@@ -1379,6 +1397,180 @@ class CctvRepository(
     // Camera ownership
     // ---------------------------------------------------------
 
+    private val liveApi = HomeControlApi(prefs)
+    private val _liveFrame = MutableStateFlow<Bitmap?>(null)
+    val liveFrame: StateFlow<Bitmap?> = _liveFrame.asStateFlow()
+    private var liveStatusJob: Job? = null
+    private var liveUploadJob: Job? = null
+    private var viewerJob: Job? = null
+    private var viewerStopJob: Job? = null
+    private var viewerSession: HomeControlApi.Session? = null
+    private data class QueuedLive(val generation: Long, val timestamp: Long, val jpeg: ByteArray)
+    private val queuedLive = java.util.concurrent.atomic.AtomicReference<QueuedLive?>(null)
+    private val liveCleanup = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private fun canSendLive(): Boolean = active && !destroyed &&
+        _state.value.monitoring && _state.value.cameraRunning && _state.value.liveActive
+
+    private fun startLivePolling() {
+        if (liveStatusJob?.isActive == true) return
+        liveStatusJob = scope.launch {
+            var failures = 0
+            while (isActive) {
+                try {
+                    val status = liveApi.session().status()
+                    failures = 0
+                    val requested = status.optBoolean("active")
+                    _state.value = _state.value.copy(liveActive = requested)
+                    if (!requested) queuedLive.set(null)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    if (++failures >= 3) {
+                        queuedLive.set(null)
+                        _state.value = _state.value.copy(liveActive = false)
+                    }
+                }
+                delay(2_000L)
+            }
+        }
+        liveUploadJob = scope.launch {
+            var failures = 0
+            while (isActive) {
+                val frame = queuedLive.getAndSet(null)
+                if (frame != null && canSendLive() && frame.generation == generation && System.currentTimeMillis() - frame.timestamp in 0L..3000L) {
+                    try {
+                        val result = liveApi.session().frame(frame.jpeg, frame.timestamp)
+                        failures = 0
+                        if (canSendLive() && result.optBoolean("active")) {
+                            _state.value = _state.value.copy(liveFrames = _state.value.liveFrames + 1,
+                                lastLiveFrameAt = frame.timestamp)
+                        } else if (!result.optBoolean("active")) {
+                            _state.value = _state.value.copy(liveActive = false)
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) {
+                        if ((e is HomeHttpException && e.code == 409) || ++failures >= 3) {
+                            queuedLive.set(null)
+                            _state.value = _state.value.copy(liveActive = false)
+                            failures = 0
+                        }
+                    }
+                }
+                delay(1_000L)
+            }
+        }
+    }
+
+    private fun stopLivePolling() {
+        liveStatusJob?.cancel(); liveStatusJob = null
+        liveUploadJob?.cancel(); liveUploadJob = null
+        queuedLive.set(null)
+        _state.value = _state.value.copy(liveActive = false)
+    }
+
+    private fun replaceLiveFrame(frame: Bitmap?) {
+        val old = _liveFrame.value
+        _liveFrame.value = frame
+        if (old !== frame) old?.recycle()
+    }
+
+    fun startLiveViewer() = runOnMain {
+        if (destroyed || !active || viewerJob?.isActive == true) return@runOnMain
+        _state.value = _state.value.copy(liveViewerActive = true, liveError = null)
+        viewerJob = scope.launch {
+            try {
+                viewerStopJob?.join()
+                val api = liveApi.session()
+                viewerSession = api
+                api.request(Build.MODEL)
+                var renewed = SystemClock.elapsedRealtime()
+                var frameAt = 0L
+                var statusChecked = -2_000L
+                while (isActive) {
+                    if (SystemClock.elapsedRealtime() - renewed >= 15_000L) {
+                        api.request(Build.MODEL)
+                        renewed = SystemClock.elapsedRealtime()
+                    }
+                    try {
+                        val bitmap = api.latest()
+                        replaceLiveFrame(bitmap)
+                        if (bitmap != null) {
+                            if (SystemClock.elapsedRealtime() - statusChecked >= 2_000L) {
+                                val status = api.status()
+                                frameAt = parseServerTime(status.optString("lastFrameAt"))
+                                statusChecked = SystemClock.elapsedRealtime()
+                            }
+                            _state.value = _state.value.copy(lastLiveFrameAt = frameAt, liveError = null)
+                        } else {
+                            _state.value = _state.value.copy(lastLiveFrameAt = 0L, liveError = null)
+                        }
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { _state.value = _state.value.copy(liveError = "라이브 연결 실패") }
+                    delay(800L)
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _state.value = _state.value.copy(liveError = "라이브 요청 실패") }
+        }
+    }
+
+    fun stopLiveViewer() = runOnMain {
+        val job = viewerJob
+        val session = viewerSession
+        viewerJob = null; viewerSession = null
+        job?.cancel()
+        replaceLiveFrame(null)
+        _state.value = _state.value.copy(liveViewerActive = false, liveError = null)
+        if (job != null || session != null) {
+            val previousStop = viewerStopJob
+            viewerStopJob = liveCleanup.launch {
+                previousStop?.join()
+                job?.join()
+                if (session != null) try { session.stop() } catch (_: Exception) { }
+            }
+        }
+    }
+
+    private fun encodeLiveJpeg(image: ImageProxy): ByteArray {
+        val w = image.width
+        val h = image.height
+        require(w % 2 == 0 && h % 2 == 0 && w.toLong() * h <= 4_000_000L)
+        val nv21 = ByteArray(w * h * 3 / 2)
+        fun copyPlane(index: Int, width: Int, height: Int, offset: Int, step: Int) {
+            val p = image.planes[index]
+            val buffer = p.buffer.duplicate()
+            val base = buffer.position()
+            for (y in 0 until height) for (x in 0 until width) {
+                nv21[offset + (y * width + x) * step] =
+                    buffer.get(base + y * p.rowStride + x * p.pixelStride)
+            }
+        }
+        copyPlane(0, w, h, 0, 1)
+        copyPlane(2, w / 2, h / 2, w * h, 2)
+        copyPlane(1, w / 2, h / 2, w * h + 1, 2)
+        val raw = ByteArrayOutputStream()
+        require(YuvImage(nv21, ImageFormat.NV21, w, h, null)
+            .compressToJpeg(Rect(0, 0, w, h), 90, raw))
+        val bytes = raw.toByteArray()
+        val bitmap = requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+        var rotated = bitmap
+        var scaled = bitmap
+        try {
+            val rotation = image.imageInfo.rotationDegrees
+            if (rotation != 0) rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width,
+                bitmap.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+            scaled = if (rotated.width > 480) Bitmap.createScaledBitmap(rotated, 480,
+                (rotated.height * 480f / rotated.width).toInt().coerceAtLeast(1), true) else rotated
+            val out = ByteArrayOutputStream()
+            require(scaled.compress(Bitmap.CompressFormat.JPEG, 70, out))
+            require(out.size() <= MAX_JPEG_BYTES)
+            return out.toByteArray()
+        } finally {
+            if (scaled !== bitmap && scaled !== rotated) scaled.recycle()
+            if (rotated !== bitmap) rotated.recycle()
+            bitmap.recycle()
+        }
+    }
+
     private fun syncCamera() {
 
         val shouldRun =
@@ -1539,6 +1731,7 @@ class CctvRepository(
     }
 
     private fun stopCamera() {
+        queuedLive.set(null)
 
         generation += 1L
 
@@ -1621,6 +1814,15 @@ class CctvRepository(
         try {
 
             val now = SystemClock.elapsedRealtime()
+            if (canSendLive() && session.generation == generation && now - session.lastLiveAt >= 1000L) {
+                session.lastLiveAt = now
+                try {
+                    val jpeg = encodeLiveJpeg(image)
+                    if (canSendLive() && session.generation == generation) {
+                        queuedLive.set(QueuedLive(session.generation, System.currentTimeMillis(), jpeg))
+                    }
+                } catch (e: Exception) { Log.w(TAG, "Live JPEG encoding failed", e) }
+            }
 
             if (
                 now - session.lastAnalysisAt <

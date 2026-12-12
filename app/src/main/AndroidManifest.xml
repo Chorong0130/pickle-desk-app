@@ -132,6 +132,8 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
@@ -210,6 +212,7 @@
 
         </service>
 
+        <service android:name=".data.CctvAlertService" android:exported="false" android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

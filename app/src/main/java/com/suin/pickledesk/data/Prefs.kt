@@ -253,6 +253,25 @@ class Prefs(context: Context) {
       .apply()
   }
 
+  var nightModeEnabled: Boolean
+    get() = settings.getBoolean("night_mode_enabled", !android.os.Build.MODEL.startsWith("SM-"))
+    set(value) { settings.edit().putBoolean("night_mode_enabled", value).apply() }
+  var nightModeStart: String
+    get() = settings.getString("night_mode_start", "23:30") ?: "23:30"
+    set(value) { settings.edit().putString("night_mode_start", value).apply() }
+  var nightModeEnd: String
+    get() = settings.getString("night_mode_end", "06:00") ?: "06:00"
+    set(value) { settings.edit().putString("night_mode_end", value).apply() }
+  var nightModeBrightness: String
+    get() = settings.getString("night_mode_brightness", "0.02") ?: "0.02"
+    set(value) { settings.edit().putString("night_mode_brightness", value).apply() }
+  var cctvAlertEnabled: Boolean
+    get() = settings.getBoolean("cctv_alert_enabled", android.os.Build.MODEL.startsWith("SM-"))
+    set(value) { settings.edit().putBoolean("cctv_alert_enabled", value).apply() }
+  var cctvAlertLastSeen: String
+    get() = settings.getString("cctv_alert_last_seen", "").orEmpty()
+    set(value) { settings.edit().putString("cctv_alert_last_seen", value).apply() }
+
   // ------------------------------------------------------
   // Spotify
   // ------------------------------------------------------

@@ -11,7 +11,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
@@ -153,7 +152,7 @@ class WakeAlarmService : Service() {
   private val handler =
     Handler(Looper.getMainLooper())
 
-  private var player: MediaPlayer? = null
+  private val siren by lazy { WakeAlarmSiren(this) }
 
   private var vibrator: Vibrator? = null
 
@@ -237,50 +236,19 @@ class WakeAlarmService : Service() {
     }
   }
 
-  /**
-   * 시스템 기본 알람음을 STREAM_ALARM 으로
-   * 반복 재생한다.
-   */
+  /** 853 Hz + 960 Hz 듀얼톤을 STREAM_ALARM 으로 반복 재생한다. */
   private fun startAlarmSound() {
-    val uri = runCatching {
-      RingtoneManager.getActualDefaultRingtoneUri(
-        this,
-        RingtoneManager.TYPE_ALARM
-      )
-    }.getOrNull()
-
-    if (uri == null) {
-      Log.w(TAG, "기본 알람음이 없음")
-      return
-    }
-
-    val mediaPlayer = MediaPlayer()
-    player = mediaPlayer
-
     try {
-      mediaPlayer.setAudioAttributes(
-        alarmAudioAttributes()
-      )
-      mediaPlayer.setDataSource(this, uri)
-      mediaPlayer.isLooping = true
-      mediaPlayer.setVolume(1.0f, 1.0f)
-      mediaPlayer.setOnPreparedListener {
-        if (player === it) {
-          runCatching { it.start() }
-            .onFailure { releasePlayer() }
-        }
-      }
-      mediaPlayer.setOnErrorListener { failed, _, _ ->
-        if (player === failed) {
-          releasePlayer()
-        }
-
-        true
-      }
-      mediaPlayer.prepareAsync()
+      siren.start(maxVolume = true)
     } catch (e: Exception) {
-      Log.w(TAG, "기본 알람음 재생 실패", e)
-      releasePlayer()
+      Log.e(TAG, "기상 경보음 재생 실패", e)
+      siren.stop()
+      // 합성음 재생이 불가능한 기기에서도 알람을 놓치지 않도록
+      // 기존 시스템 알람음이 있는 대체 알림을 유지한다.
+      val state = WakeAlarmScheduler.getState(this)
+      if (state.ringing) {
+        WakeAlarmNotifications.showFallback(this, state)
+      }
     }
   }
 
@@ -333,15 +301,9 @@ class WakeAlarmService : Service() {
     }
   }
 
-  private fun releasePlayer() {
-    val current = player
-    player = null
-    runCatching { current?.release() }
-  }
-
   private fun stopAlarmOutput() {
     handler.removeCallbacksAndMessages(null)
-    releasePlayer()
+    siren.stop()
 
     runCatching { vibrator?.cancel() }
     vibrator = null

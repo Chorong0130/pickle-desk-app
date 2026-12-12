@@ -11,9 +11,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import com.suin.pickledesk.data.WakeAlarmScheduler
 import com.suin.pickledesk.data.WakeAlarmService
@@ -34,13 +32,9 @@ class WakeAlarmActivity : Activity() {
 
     const val AUTO_STOP_MILLIS = 10L * 60L * 1000L
 
-    val BACKGROUND = Color.parseColor("#080F1B")
-    val SURFACE = Color.parseColor("#111C2C")
-    val BORDER = Color.parseColor("#334155")
+    val BACKGROUND = Color.parseColor("#05070A")
     val TEXT = Color.parseColor("#F1F5F9")
     val MUTED = Color.parseColor("#94A3B8")
-    val GREEN = Color.parseColor("#42E5A0")
-    val WARNING = Color.parseColor("#FBBF24")
     val RED = Color.parseColor("#DC4545")
   }
 
@@ -51,6 +45,10 @@ class WakeAlarmActivity : Activity() {
 
   private val tick = object : Runnable {
     override fun run() {
+      if (!WakeAlarmScheduler.getState(this@WakeAlarmActivity).ringing) {
+        finish()
+        return
+      }
       renderClock()
       handler.postDelayed(this, 1_000L)
     }
@@ -81,10 +79,16 @@ class WakeAlarmActivity : Activity() {
 
   override fun onResume() {
     super.onResume()
+    configureWindow()
 
     if (!WakeAlarmScheduler.getState(this).ringing) {
       finish()
     }
+  }
+
+  override fun onWindowFocusChanged(hasFocus: Boolean) {
+    super.onWindowFocusChanged(hasFocus)
+    if (hasFocus) configureWindow()
   }
 
   override fun onDestroy() {
@@ -120,220 +124,52 @@ class WakeAlarmActivity : Activity() {
 
     window.statusBarColor = Color.BLACK
     window.navigationBarColor = Color.BLACK
+    configureWakeAlarmWindow(this)
   }
 
   private fun buildContent(
     state: WakeAlarmScheduler.State
   ): View {
     val density = resources.displayMetrics.density
-
     fun dp(value: Int): Int = (value * density).toInt()
 
     val root = LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
-      gravity = Gravity.CENTER_HORIZONTAL
+      gravity = Gravity.CENTER
       setBackgroundColor(BACKGROUND)
-      setPadding(dp(24), dp(32), dp(24), dp(24))
+      setPadding(dp(24), dp(16), dp(24), dp(16))
     }
-
-    val scroll = ScrollView(this).apply {
-      isFillViewport = true
-    }
-
-    val column = LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
-      gravity = Gravity.CENTER_HORIZONTAL
-    }
-
-    root.addView(
-      scroll,
-      LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        0,
-        1f
-      )
-    )
-
-    scroll.addView(
-      column,
-      FrameLayout.LayoutParams(
-        FrameLayout.LayoutParams.MATCH_PARENT,
-        FrameLayout.LayoutParams.WRAP_CONTENT
-      )
-    )
-
-    column.addView(
-      text(
-        "PICKLE DESK · WAKE ALARM",
-        13f,
-        GREEN,
-        bold = true
-      )
-    )
-
-    column.addView(space(dp(18)))
-
-    column.addView(
-      text("기상할 시간이야", 32f, TEXT, bold = true)
-    )
-
-    column.addView(
-      text(
-        "출발 전 준비를 시작해 주세요",
-        15f,
-        MUTED
-      )
-    )
-
-    column.addView(space(dp(14)))
 
     clockView = text(
       format(System.currentTimeMillis(), "HH:mm:ss"),
-      56f,
-      GREEN,
-      bold = true,
-      mono = true
+      56f, TEXT, bold = true, mono = true
     )
+    root.addView(clockView)
+    root.addView(space(dp(16)))
 
-    column.addView(clockView)
-
-    column.addView(
-      text(
-        format(
-          System.currentTimeMillis(),
-          "M월 d일 EEEE"
-        ),
-        15f,
-        MUTED
-      )
-    )
-
-    column.addView(space(dp(20)))
-
-    val card = LinearLayout(this).apply {
-      orientation = LinearLayout.VERTICAL
-      setBackgroundColor(SURFACE)
-      setPadding(dp(18), dp(16), dp(18), dp(16))
-    }
-
-    card.addView(
-      row(
-        "기상 알람 시각",
-        valueText(
-          format(state.triggerMillis, "HH:mm"),
-          TEXT
-        )
-      )
-    )
-
-    card.addView(space(dp(10)))
-
-    card.addView(
-      row(
-        "출발 권장 시각",
-        valueText(
-          format(state.departMillis, "HH:mm"),
-          TEXT
-        )
-      )
-    )
-
-    card.addView(space(dp(10)))
-
-    remainingValueView = valueText(
+    root.addView(text(
+      "출발 권장 시각 ${format(state.departMillis, "HH:mm")}",
+      24f, TEXT, bold = true
+    ))
+    remainingValueView = text(
       remainingText(state.departMillis),
-      GREEN
+      18f, MUTED
     )
-
-    card.addView(
-      row(
-        "출발까지 남은 시간",
-        remainingValueView
-      )
-    )
-
-    card.addView(space(dp(10)))
-
-    card.addView(
-      row(
-        "준비시간",
-        valueText(
-          "${WakeAlarmScheduler.PREPARE_MINUTES}분",
-          TEXT
-        )
-      )
-    )
-
-    if (state.snoozed) {
-      card.addView(space(dp(10)))
-      card.addView(
-        row(
-          "알람 유형",
-          valueText("다시 울린 알람", TEXT)
-        )
-      )
-    }
-
-    if (state.fallback) {
-      card.addView(space(dp(10)))
-      card.addView(
-        text(
-          "정확한 알람 권한이 없어 대체 알람으로 등록되었어.",
-          12f,
-          WARNING
-        )
-      )
-    }
-
-    column.addView(card)
-
-    column.addView(space(dp(22)))
+    root.addView(remainingValueView)
+    root.addView(space(dp(24)))
 
     val dismiss = Button(this).apply {
       text = "알람 끄기"
-      textSize = 20f
+      textSize = 24f
       setTypeface(null, Typeface.BOLD)
       setTextColor(Color.WHITE)
       setBackgroundColor(RED)
       setOnClickListener { dismissAlarm() }
     }
-
-    column.addView(
-      dismiss,
-      LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        dp(64)
-      )
-    )
-
-    column.addView(space(dp(10)))
-
-    val snooze = Button(this).apply {
-      text = "10분 뒤 다시"
-      textSize = 18f
-      setTextColor(TEXT)
-      setBackgroundColor(SURFACE)
-      setOnClickListener { snoozeAlarm() }
-    }
-
-    column.addView(
-      snooze,
-      LinearLayout.LayoutParams(
-        LinearLayout.LayoutParams.MATCH_PARENT,
-        dp(56)
-      )
-    )
-
-    column.addView(space(dp(12)))
-
-    column.addView(
-      text(
-        "출발 권장 시각 기반 자동 기상 시스템",
-        11f,
-        MUTED
-      )
-    )
-
+    root.addView(dismiss, LinearLayout.LayoutParams(
+      LinearLayout.LayoutParams.MATCH_PARENT,
+      dp(76)
+    ))
     return root
   }
 
@@ -359,52 +195,6 @@ class WakeAlarmActivity : Activity() {
       }
 
       gravity = Gravity.CENTER
-    }
-  }
-
-  private fun row(
-    label: String,
-    valueView: TextView
-  ): LinearLayout {
-    val density = resources.displayMetrics.density
-
-    fun dp(value: Int): Int = (value * density).toInt()
-
-    val container = LinearLayout(this).apply {
-      orientation = LinearLayout.HORIZONTAL
-      gravity = Gravity.CENTER_VERTICAL
-    }
-
-    container.addView(
-      TextView(this).apply {
-        text = label
-        textSize = 14f
-        setTextColor(MUTED)
-      },
-      LinearLayout.LayoutParams(
-        0,
-        LinearLayout.LayoutParams.WRAP_CONTENT,
-        1f
-      )
-    )
-
-    valueView.setPadding(dp(8), 0, 0, 0)
-
-    container.addView(valueView)
-
-    return container
-  }
-
-  private fun valueText(
-    value: String,
-    color: Int
-  ): TextView {
-    return TextView(this).apply {
-      text = value
-      textSize = 16f
-      setTextColor(color)
-      setTypeface(null, Typeface.BOLD)
-      gravity = Gravity.END
     }
   }
 
@@ -453,15 +243,14 @@ class WakeAlarmActivity : Activity() {
   }
 
   private fun dismissAlarm() {
+    if (!WakeAlarmScheduler.getState(this).ringing) {
+      finish()
+      return
+    }
     WakeAlarmScheduler.dismiss(this)
     // 끈 뒤 다음 일정의 알람을 다시 잡아 둔다.
     com.suin.pickledesk.data.WakeAlarmPlanner
       .rescheduleAsync(this)
-    finish()
-  }
-
-  private fun snoozeAlarm() {
-    WakeAlarmScheduler.snooze(this)
     finish()
   }
 

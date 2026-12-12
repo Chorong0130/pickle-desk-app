@@ -42,6 +42,21 @@ class MainActivity : ComponentActivity() {
     // ---------------------------------------------------------
 
     private lateinit var prefs: Prefs
+    private var openMonitorRequest by mutableStateOf(0)
+    private var cctvAlertEnabled by mutableStateOf(false)
+    private fun syncCctvAlert() {
+        if (!::prefs.isInitialized) return
+        cctvAlertEnabled = prefs.cctvAlertEnabled && com.suin.pickledesk.data.CctvAlertService.allowed(this)
+        runCatching { com.suin.pickledesk.data.CctvAlertService.sync(this, prefs) }
+            .onFailure { Log.w(TAG, "CCTV alert service start failed", it) }
+    }
+    private fun changeCctvAlert(enabled: Boolean) {
+        prefs.cctvAlertEnabled = enabled
+        if (enabled && !com.suin.pickledesk.data.CctvAlertService.allowed(this) && Build.VERSION.SDK_INT >= 33) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else syncCctvAlert()
+    }
+
 
     private lateinit var statusRepository: StatusRepository
 
@@ -149,7 +164,7 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(
             ActivityResultContracts.RequestPermission()
         ) { granted ->
-
+            syncCctvAlert()
             Log.d(
                 TAG,
                 "Notification permission granted: " +
@@ -337,10 +352,12 @@ class MainActivity : ComponentActivity() {
         // Compose content
         // -----------------------------------------------------
 
+        if (intent?.getStringExtra("openTab") == "MONITOR") openMonitorRequest++
         setContent {
 
             PickleDeskTheme {
 
+                com.suin.pickledesk.ui.NightModeHost(this@MainActivity, prefs) { nightSleeping ->
                 DashboardScreen(
                     prefs =
                         prefs,
@@ -387,11 +404,13 @@ class MainActivity : ComponentActivity() {
                     hasCalendarPermission =
                         hasCalendarPermission,
 
-                    onRequestCalendarPermissions = {
-
-                        requestCalendarPermissions()
-                    }
+                    onRequestCalendarPermissions = { requestCalendarPermissions() },
+                    openMonitorRequest = openMonitorRequest,
+                    cctvAlertEnabled = cctvAlertEnabled,
+                    onCctvAlertChange = ::changeCctvAlert,
+                    nightSleeping = nightSleeping
                 )
+                }
             }
         }
 
@@ -416,6 +435,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
 
         super.onResume()
+        syncCctvAlert()
 
 
         // -----------------------------------------------------
@@ -546,6 +566,7 @@ class MainActivity : ComponentActivity() {
         setIntent(
             intent
         )
+        if (intent.getStringExtra("openTab") == "MONITOR") openMonitorRequest++
 
         if (
             ::spotifyAuth.isInitialized

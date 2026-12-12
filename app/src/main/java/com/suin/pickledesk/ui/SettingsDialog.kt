@@ -12,6 +12,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -90,6 +94,22 @@ fun SettingsDialog(
     mutableStateOf(transitPublicApiKey)
   }
 
+  var nightEnabled by remember { mutableStateOf(prefs.nightModeEnabled) }
+  var nightStart by remember { mutableStateOf(prefs.nightModeStart) }
+  var nightEnd by remember { mutableStateOf(prefs.nightModeEnd) }
+  val validNight = nightMinutes(nightStart) != null && nightMinutes(nightEnd) != null
+  val siren = remember(context) { com.suin.pickledesk.data.WakeAlarmSiren(context) }
+  var testing by remember { mutableStateOf(false) }
+  var sirenError by remember { mutableStateOf(false) }
+  DisposableEffect(siren) { onDispose { siren.stop() } }
+  LaunchedEffect(testing) {
+    if (testing) {
+      try { siren.start(); delay(3000L) }
+      catch (e: kotlinx.coroutines.CancellationException) { throw e }
+      catch (e: Exception) { sirenError = true }
+      finally { siren.stop(); testing = false }
+    }
+  }
   val validUrl = isValidStatusUrl(urlInput)
 
   val sourceText = when (snapshot.source) {
@@ -160,6 +180,16 @@ fun SettingsDialog(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
+        Text("야간 수면 모드", color = DeskColors.TextPrimary, fontSize = 16.sp)
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+          Text("야간 수면 모드 사용", modifier = Modifier.weight(1f), color = DeskColors.TextPrimary)
+          Switch(checked = nightEnabled, onCheckedChange = { nightEnabled = it })
+        }
+        OutlinedTextField(value = nightStart, onValueChange = { nightStart = it }, label = { Text("시작 시각 (HH:mm)") }, isError = nightMinutes(nightStart) == null, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = nightEnd, onValueChange = { nightEnd = it }, label = { Text("종료 시각 (HH:mm)") }, isError = nightMinutes(nightEnd) == null, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedButton(onClick = { sirenError = false; testing = true }, enabled = !testing) { Text(if (testing) "테스트 중…" else "경보음 테스트(3초)") }
+        if (sirenError) Text("경보음 재생 실패", color = DeskColors.Red)
+        HorizontalDivider(color = DeskColors.Border)
         Text(
           text = stringResource(
             R.string.settings_url_description
@@ -553,13 +583,16 @@ fun SettingsDialog(
 
     confirmButton = {
       Button(
-        enabled = validUrl,
+        enabled = validUrl && validNight,
 
         onClick = {
           val normalizedUrl =
             Prefs.normalizeStatusUrl(urlInput)
 
           prefs.apiToken = tokenInput.trim()
+          prefs.nightModeEnabled = nightEnabled
+          prefs.nightModeStart = nightStart
+          prefs.nightModeEnd = nightEnd
 
           onSave(
             normalizedUrl,

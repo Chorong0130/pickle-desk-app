@@ -1,6 +1,14 @@
 package com.suin.pickledesk.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.suin.pickledesk.data.CctvRepository
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -66,7 +74,10 @@ fun CctvSection(
     onClearDevice: () -> Unit,
     onRefreshDevices: () -> Unit,
     onRequestCameraPermission: () -> Unit,
-    onRequestBluetoothPermission: () -> Unit
+    onRequestBluetoothPermission: () -> Unit,
+    repository: CctvRepository? = null,
+    alertEnabled: Boolean = false,
+    onAlertEnabledChange: (Boolean) -> Unit = {}
 ) {
 
     var showDeviceDialog by remember {
@@ -79,6 +90,10 @@ fun CctvSection(
         mutableStateOf(false)
     }
 
+    var showLive by remember { mutableStateOf(false) }
+    if (showLive && repository != null) {
+        CctvLiveDialog(repository, state, onClose = { showLive = false })
+    }
     DeskCard(
         title = "부재중 방범 감시",
 
@@ -125,6 +140,16 @@ fun CctvSection(
         // Permissions
         // -----------------------------------------------------
 
+        if (repository != null) {
+            OutlinedButton(onClick = { showLive = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("실시간 라이브 보기")
+            }
+            if (state.liveActive) Text(if (state.monitoring && state.cameraRunning) "라이브 요청 · 송출 ${state.liveFrames}장" else "라이브 요청 대기 · 감시 OFF", color = DeskColors.Green)
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("감지 알림 받기", modifier = Modifier.weight(1f), color = DeskColors.TextPrimary)
+                Switch(checked = alertEnabled, onCheckedChange = onAlertEnabledChange, colors = cctvSwitchColors())
+            }
+        }
         if (!state.cameraPermissionGranted) {
 
             CctvPermissionItem(
@@ -1314,4 +1339,48 @@ private fun formatCctvTime(timestamp: Long): String {
     }
 
     return formatter.format(Date(timestamp))
+}
+
+
+@Composable
+private fun CctvLiveDialog(repository: CctvRepository, state: CctvState, onClose: () -> Unit) {
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    // The repository recycles its owned frames. Compose draws an independent copy.
+    var displayed by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val close by androidx.compose.runtime.rememberUpdatedState(onClose)
+    DisposableEffect(repository, owner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) close()
+        }
+        owner.lifecycle.addObserver(observer)
+        repository.startLiveViewer()
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            repository.stopLiveViewer()
+        }
+    }
+    LaunchedEffect(repository) {
+        repository.liveFrame.collect { bitmap ->
+            displayed = if (bitmap == null || bitmap.isRecycled) null else bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
+        }
+    }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000L) } }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("● LIVE · 실시간", color = Color.Red, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(deskClock(now, "HH:mm:ss"), color = Color.White)
+                TextButton(onClick = onClose) { Text("닫기", color = Color.White) }
+            }
+            Text(if (state.lastLiveFrameAt > 0) "마지막 프레임 ${deskClock(state.lastLiveFrameAt, "HH:mm:ss")}" else "마지막 프레임 —", color = Color.LightGray)
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val frame = displayed
+                if (frame != null) Image(frame.asImageBitmap(), contentDescription = "실시간 CCTV", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
+                else Text("실시간 영상 연결 중…", color = Color.White)
+            }
+            state.liveError?.let { Text(it, color = Color.Red) }
+            OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("닫기", color = Color.White) }
+        }
+    }
 }

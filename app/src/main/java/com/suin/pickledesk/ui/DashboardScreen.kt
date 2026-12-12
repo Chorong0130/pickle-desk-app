@@ -226,7 +226,11 @@ fun DashboardScreen(
     calendarRepository: CalendarRepository,
     customItemsRepository: CustomItemsRepository,
     hasCalendarPermission: Boolean,
-    onRequestCalendarPermissions: () -> Unit
+    onRequestCalendarPermissions: () -> Unit,
+    openMonitorRequest: Int = 0,
+    cctvAlertEnabled: Boolean = false,
+    onCctvAlertChange: (Boolean) -> Unit = {},
+    nightSleeping: Boolean = false
 ) {
 
     val context =
@@ -264,6 +268,11 @@ fun DashboardScreen(
             DashboardTab.HOME
         )
     }
+    LaunchedEffect(openMonitorRequest) {
+        if (openMonitorRequest > 0) selectedTab = DashboardTab.MONITOR
+    }
+    val pcRepository = remember(prefs) { com.suin.pickledesk.data.PcStatusRepository(prefs) }
+
 
 
     // ---------------------------------------------------------
@@ -2265,9 +2274,12 @@ fun DashboardScreen(
                             onRequestCameraPermission =
                                 onRequestCameraPermission,
 
-                            onRequestBluetoothPermission =
-                                onRequestBluetoothPermission
+                            onRequestBluetoothPermission = onRequestBluetoothPermission,
+                            repository = cctvRepository,
+                            alertEnabled = cctvAlertEnabled,
+                            onAlertEnabledChange = onCctvAlertChange
                         )
+                        if (!nightSleeping) PcControlCard(pcRepository)
 
 
                         // -------------------------------------
