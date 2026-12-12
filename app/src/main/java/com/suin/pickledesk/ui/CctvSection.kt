@@ -106,10 +106,18 @@ fun CctvSection(
             CctvStatusBadge(
                 text = when {
 
+                    !state.monitoring &&
+                        state.liveActive &&
+                        state.cameraRunning -> "라이브 송출 중"
+
+                    !state.monitoring &&
+                        state.liveActive -> "라이브 준비 중"
+
                     state.phoneAtHome == true &&
                         !state.monitoring -> "집 근처 · 감시 OFF"
 
-                    state.cameraRunning -> "움직임 감시 대기 중"
+                    state.monitoring &&
+                        state.cameraRunning -> "움직임 감시 대기 중"
 
                     state.monitoring -> "준비 중"
 
@@ -118,10 +126,18 @@ fun CctvSection(
 
                 color = when {
 
+                    !state.monitoring &&
+                        state.liveActive &&
+                        state.cameraRunning -> DeskColors.Green
+
+                    !state.monitoring &&
+                        state.liveActive -> DeskColors.Yellow
+
                     state.phoneAtHome == true &&
                         !state.monitoring -> DeskColors.TextSecondary
 
-                    state.cameraRunning -> DeskColors.Green
+                    state.monitoring &&
+                        state.cameraRunning -> DeskColors.Green
 
                     state.monitoring -> DeskColors.Yellow
 
@@ -148,7 +164,20 @@ fun CctvSection(
             OutlinedButton(onClick = { showLive = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("실시간 라이브 보기")
             }
-            if (state.liveActive) Text(if (state.monitoring && state.cameraRunning) "라이브 요청 · 송출 ${state.liveFrames}장" else "라이브 요청 대기 · 감시 OFF", color = DeskColors.Green)
+            if (state.liveActive) {
+                Text(
+                    text = when {
+                        !state.cameraRunning -> "라이브 요청 수신 · 준비 중"
+                        state.monitoring -> "라이브 요청 · 송출 ${state.liveFrames}장"
+                        else -> "라이브 송출 중 · ${state.liveFrames}장"
+                    },
+                    color = if (state.cameraRunning) {
+                        DeskColors.Green
+                    } else {
+                        DeskColors.Yellow
+                    }
+                )
+            }
         }
         CctvNtfyCard()
         if (!state.cameraPermissionGranted) {

@@ -1410,7 +1410,7 @@ class CctvRepository(
     private val liveCleanup = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private fun canSendLive(): Boolean = active && !destroyed &&
-        _state.value.monitoring && _state.value.cameraRunning && _state.value.liveActive
+        _state.value.cameraRunning && _state.value.liveActive
 
     private fun startLivePolling() {
         if (liveStatusJob?.isActive == true) return
@@ -1421,13 +1421,27 @@ class CctvRepository(
                     val status = liveApi.session().status()
                     failures = 0
                     val requested = status.optBoolean("active")
-                    _state.value = _state.value.copy(liveActive = requested)
-                    if (!requested) queuedLive.set(null)
+                    val changed = _state.value.liveActive != requested
+                    _state.value = _state.value.copy(
+                        liveActive = requested
+                    )
+                    if (!requested) {
+                        queuedLive.set(null)
+                    }
+                    if (changed) {
+                        syncCamera()
+                    }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     if (++failures >= 3) {
                         queuedLive.set(null)
-                        _state.value = _state.value.copy(liveActive = false)
+                        val changed = _state.value.liveActive
+                        _state.value = _state.value.copy(
+                            liveActive = false
+                        )
+                        if (changed) {
+                            syncCamera()
+                        }
                     }
                 }
                 delay(2_000L)
@@ -1437,22 +1451,51 @@ class CctvRepository(
             var failures = 0
             while (isActive) {
                 val frame = queuedLive.getAndSet(null)
-                if (frame != null && canSendLive() && frame.generation == generation && System.currentTimeMillis() - frame.timestamp in 0L..3000L) {
+                if (
+                    frame != null &&
+                    canSendLive() &&
+                    frame.generation == generation &&
+                    System.currentTimeMillis() - frame.timestamp in 0L..3000L
+                ) {
                     try {
-                        val result = liveApi.session().frame(frame.jpeg, frame.timestamp)
+                        val result = liveApi.session().frame(
+                            frame.jpeg,
+                            frame.timestamp
+                        )
                         failures = 0
-                        if (canSendLive() && result.optBoolean("active")) {
-                            _state.value = _state.value.copy(liveFrames = _state.value.liveFrames + 1,
-                                lastLiveFrameAt = frame.timestamp)
+                        if (
+                            canSendLive() &&
+                            result.optBoolean("active")
+                        ) {
+                            _state.value = _state.value.copy(
+                                liveFrames = _state.value.liveFrames + 1,
+                                lastLiveFrameAt = frame.timestamp
+                            )
                         } else if (!result.optBoolean("active")) {
-                            _state.value = _state.value.copy(liveActive = false)
+                            queuedLive.set(null)
+                            val changed = _state.value.liveActive
+                            _state.value = _state.value.copy(
+                                liveActive = false
+                            )
+                            if (changed) {
+                                syncCamera()
+                            }
                         }
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
-                        if ((e is HomeHttpException && e.code == 409) || ++failures >= 3) {
+                        if (
+                            (e is HomeHttpException && e.code == 409) ||
+                            ++failures >= 3
+                        ) {
                             queuedLive.set(null)
-                            _state.value = _state.value.copy(liveActive = false)
+                            val changed = _state.value.liveActive
+                            _state.value = _state.value.copy(
+                                liveActive = false
+                            )
                             failures = 0
+                            if (changed) {
+                                syncCamera()
+                            }
                         }
                     }
                 }
@@ -1462,10 +1505,15 @@ class CctvRepository(
     }
 
     private fun stopLivePolling() {
-        liveStatusJob?.cancel(); liveStatusJob = null
-        liveUploadJob?.cancel(); liveUploadJob = null
+        liveStatusJob?.cancel()
+        liveStatusJob = null
+        liveUploadJob?.cancel()
+        liveUploadJob = null
         queuedLive.set(null)
-        _state.value = _state.value.copy(liveActive = false)
+        _state.value = _state.value.copy(
+            liveActive = false
+        )
+        syncCamera()
     }
 
     private fun replaceLiveFrame(frame: Bitmap?) {
@@ -1576,7 +1624,10 @@ class CctvRepository(
         val shouldRun =
             active &&
                 !destroyed &&
-                _state.value.monitoring &&
+                (
+                    _state.value.monitoring ||
+                        _state.value.liveActive
+                    ) &&
                 hasCameraPermission()
 
         if (shouldRun) {
@@ -1620,7 +1671,10 @@ class CctvRepository(
                         destroyed ||
                         !active ||
                         sessionGeneration != generation ||
-                        !_state.value.monitoring
+                        !(
+                            _state.value.monitoring ||
+                                _state.value.liveActive
+                            )
                     ) {
                         return@addListener
                     }
@@ -1824,6 +1878,17 @@ class CctvRepository(
                 } catch (e: Exception) { Log.w(TAG, "Live JPEG encoding failed", e) }
             }
 
+            /*
+             * 라이브 송출만 하는 상태에서는 모션 감지와
+             * 이벤트 촬영을 수행하지 않는다.
+             */
+            if (!_state.value.monitoring) {
+                session.previousFrame = null
+                session.hits = 0
+                session.warmupUntil = 0L
+                return
+            }
+
             if (
                 now - session.lastAnalysisAt <
                 ANALYSIS_INTERVAL_MS
@@ -1959,6 +2024,10 @@ class CctvRepository(
     // ---------------------------------------------------------
 
     private fun onMotionDetected(score: Float) {
+
+        if (!_state.value.monitoring) {
+            return
+        }
 
         val capture =
             imageCapture ?: return
