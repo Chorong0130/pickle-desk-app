@@ -4,6 +4,17 @@ import sys
 import secrets
 import hmac
 import threading
+import base64
+import binascii
+import ctypes
+import heapq
+import math
+import platform
+import subprocess
+import time
+
+from ctypes import wintypes
+from contextlib import nullcontext
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -49,7 +60,473 @@ KST = timezone(timedelta(hours=9))
 FILE_LOCK = threading.Lock()
 LOG_LOCK = threading.Lock()
 
+# ============================================================
+# 온디맨드 라이브 CCTV 상태
+# ============================================================
+
+LIVE_DEFAULT_TTL = 45
+LIVE_MAX_TTL = 300
+LIVE_MAX_FRAME_BYTES = 512 * 1024
+
+LIVE_LOCK = threading.Lock()
+
+LIVE_STATE = {
+    "deadline": 0.0,
+    "requestedAt": None,
+    "viewer": "",
+    "frame": None,
+    "lastFrameAt": None,
+    "note": "",
+    "frames": 0,
+}
+
 API_TOKEN = ""
+
+# ============================================================
+# Windows PC 상태 수집
+# ============================================================
+
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", wintypes.DWORD),
+        ("dwMemoryLoad", wintypes.DWORD),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+
+def _pc_kernel32():
+    """Windows kernel32 라이브러리를 반환한다."""
+
+    if os.name != "nt":
+        raise OSError("Windows API unavailable")
+
+    return ctypes.WinDLL(
+        "kernel32",
+        use_last_error=True
+    )
+
+
+def _pc_filetime_int(value):
+    """FILETIME 구조체의 상위·하위 DWORD를 정수로 합친다."""
+
+    return (
+        (int(value.dwHighDateTime) << 32)
+        | int(value.dwLowDateTime)
+    )
+
+
+def _pc_cpu_times():
+    """Windows 누적 idle/kernel/user CPU 시간을 반환한다."""
+
+    kernel32 = _pc_kernel32()
+    function = kernel32.GetSystemTimes
+
+    function.argtypes = [
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+    ]
+
+    function.restype = wintypes.BOOL
+
+    idle = wintypes.FILETIME()
+    kernel = wintypes.FILETIME()
+    user = wintypes.FILETIME()
+
+    success = function(
+        ctypes.byref(idle),
+        ctypes.byref(kernel),
+        ctypes.byref(user)
+    )
+
+    if not success:
+        raise ctypes.WinError(
+            ctypes.get_last_error()
+        )
+
+    return (
+        _pc_filetime_int(idle),
+        _pc_filetime_int(kernel),
+        _pc_filetime_int(user)
+    )
+
+
+def pc_cpu_percent():
+    """두 시점 사이의 CPU 사용률을 계산한다."""
+
+    try:
+        idle1, kernel1, user1 = _pc_cpu_times()
+
+        time.sleep(0.15)
+
+        idle2, kernel2, user2 = _pc_cpu_times()
+
+        idle_delta = idle2 - idle1
+        kernel_delta = kernel2 - kernel1
+        user_delta = user2 - user1
+
+        # GetSystemTimes의 kernel 시간에는 idle 시간이 포함된다.
+        total_delta = kernel_delta + user_delta
+
+        if total_delta <= 0 or idle_delta < 0:
+            return None
+
+        busy_delta = total_delta - idle_delta
+
+        percent = (
+            busy_delta / total_delta * 100
+        )
+
+        return round(
+            max(0.0, min(100.0, percent)),
+            1
+        )
+
+    except Exception:
+        return None
+
+
+def pc_memory_status():
+    """전체 및 가용 물리 메모리를 조회한다."""
+
+    result = {
+        "ramTotalMb": None,
+        "ramFreeMb": None,
+        "ramUsedPercent": None
+    }
+
+    try:
+        kernel32 = _pc_kernel32()
+        function = kernel32.GlobalMemoryStatusEx
+
+        function.argtypes = [
+            ctypes.POINTER(MEMORYSTATUSEX)
+        ]
+
+        function.restype = wintypes.BOOL
+
+        memory = MEMORYSTATUSEX()
+        memory.dwLength = ctypes.sizeof(
+            MEMORYSTATUSEX
+        )
+
+        success = function(
+            ctypes.byref(memory)
+        )
+
+        if not success:
+            return result
+
+        total = int(memory.ullTotalPhys)
+        available = int(memory.ullAvailPhys)
+
+        result["ramTotalMb"] = round(
+            total / (1024 ** 2),
+            1
+        )
+
+        result["ramFreeMb"] = round(
+            available / (1024 ** 2),
+            1
+        )
+
+        if total > 0:
+            result["ramUsedPercent"] = round(
+                max(
+                    0.0,
+                    min(
+                        100.0,
+                        (total - available) / total * 100
+                    )
+                ),
+                1
+            )
+
+    except Exception:
+        pass
+
+    return result
+
+
+def pc_disk_status():
+    """server.py가 위치한 디스크의 여유 공간을 조회한다."""
+
+    result = {
+        "diskFreeGb": None,
+        "diskUsedPercent": None
+    }
+
+    try:
+        kernel32 = _pc_kernel32()
+        function = kernel32.GetDiskFreeSpaceExW
+
+        uint64_pointer = ctypes.POINTER(
+            ctypes.c_ulonglong
+        )
+
+        function.argtypes = [
+            wintypes.LPCWSTR,
+            uint64_pointer,
+            uint64_pointer,
+            uint64_pointer
+        ]
+
+        function.restype = wintypes.BOOL
+
+        available = ctypes.c_ulonglong()
+        total = ctypes.c_ulonglong()
+        free = ctypes.c_ulonglong()
+
+        target = str(
+            BASE_DIR.anchor or BASE_DIR
+        )
+
+        success = function(
+            target,
+            ctypes.byref(available),
+            ctypes.byref(total),
+            ctypes.byref(free)
+        )
+
+        if not success:
+            return result
+
+        total_bytes = int(total.value)
+        free_bytes = int(free.value)
+
+        result["diskFreeGb"] = round(
+            free_bytes / (1024 ** 3),
+            2
+        )
+
+        if total_bytes > 0:
+            result["diskUsedPercent"] = round(
+                max(
+                    0.0,
+                    min(
+                        100.0,
+                        (total_bytes - free_bytes)
+                        / total_bytes * 100
+                    )
+                ),
+                1
+            )
+
+    except Exception:
+        pass
+
+    return result
+
+
+def pc_uptime_seconds():
+    """Windows 부팅 이후의 가동시간을 초 단위로 반환한다."""
+
+    try:
+        kernel32 = _pc_kernel32()
+        function = kernel32.GetTickCount64
+
+        function.argtypes = []
+        function.restype = ctypes.c_ulonglong
+
+        return int(
+            function() // 1000
+        )
+
+    except Exception:
+        return None
+
+
+def pc_status():
+    """PC 상태를 클라이언트용 단일 JSON 객체로 구성한다."""
+
+    try:
+        hostname = platform.node() or None
+
+    except Exception:
+        hostname = None
+
+    result = {
+        "ok": True,
+        "online": True,
+        "hostname": hostname,
+        "cpuPercent": pc_cpu_percent()
+    }
+
+    result.update(
+        pc_memory_status()
+    )
+
+    result.update(
+        pc_disk_status()
+    )
+
+    result["uptimeSeconds"] = pc_uptime_seconds()
+    result["updatedAt"] = now_iso()
+
+    return result
+
+
+# ============================================================
+# Windows PC 전용 원격 제어
+# ============================================================
+
+def pc_monitor_off():
+    """Windows 세션을 유지하면서 모니터 전원만 끈다."""
+
+    if os.name != "nt":
+        raise RemoteError(
+            501,
+            "windows_only"
+        )
+
+    HWND_BROADCAST = 0xFFFF
+    WM_SYSCOMMAND = 0x0112
+    SC_MONITORPOWER = 0xF170
+    MONITOR_OFF = 2
+
+    try:
+        user32 = ctypes.WinDLL(
+            "user32",
+            use_last_error=True
+        )
+
+        function = user32.SendMessageW
+
+        function.argtypes = [
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.WPARAM,
+            wintypes.LPARAM
+        ]
+
+        function.restype = ctypes.c_ssize_t
+
+        function(
+            HWND_BROADCAST,
+            WM_SYSCOMMAND,
+            SC_MONITORPOWER,
+            MONITOR_OFF
+        )
+
+    except Exception as error:
+        raise RemoteError(
+            500,
+            "monitor_off_failed",
+            str(error)
+        ) from error
+
+    return {
+        "ok": True,
+        "action": "monitor_off"
+    }
+
+
+def pc_restart(payload):
+    """명시적인 확인을 받은 경우에만 Windows를 재시작한다."""
+
+    if payload.get("confirm") != "RESTART":
+        raise RemoteError(
+            400,
+            "confirmation_required"
+        )
+
+    delay = payload.get("delay", 3)
+    dry_run = payload.get("dryRun", True)
+
+    if (
+        type(delay) is not int
+        or not 0 <= delay <= 3600
+    ):
+        raise RemoteError(
+            400,
+            "invalid_delay"
+        )
+
+    if type(dry_run) is not bool:
+        raise RemoteError(
+            400,
+            "invalid_dry_run"
+        )
+
+    command = "shutdown /r /t {}".format(delay)
+
+    # 기본값은 dryRun=True이다.
+    # 실제 bool False가 전달되어야 재시작을 실행한다.
+    if dry_run:
+        return {
+            "ok": True,
+            "dryRun": True,
+            "command": command
+        }
+
+    if os.name != "nt":
+        raise RemoteError(
+            501,
+            "windows_only"
+        )
+
+    system_root = Path(
+        os.environ.get(
+            "SystemRoot",
+            r"C:\Windows"
+        )
+    )
+
+    shutdown_exe = (
+        system_root
+        / "System32"
+        / "shutdown.exe"
+    )
+
+    argv = [
+        str(shutdown_exe),
+        "/r",
+        "/t",
+        str(delay)
+    ]
+
+    try:
+        completed = subprocess.run(
+            argv,
+            shell=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            timeout=10,
+            check=False
+        )
+
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RemoteError(
+            500,
+            "restart_failed",
+            str(error)
+        ) from error
+
+    if completed.returncode != 0:
+        raise RemoteError(
+            500,
+            "restart_failed",
+            "shutdown.exe exit code: {}".format(
+                completed.returncode
+            )
+        )
+
+    return {
+        "ok": True,
+        "dryRun": False,
+        "action": "restart",
+        "delay": delay,
+        "command": command
+    }
+
 
 READ_PATHS = {
     "/status.json",
@@ -74,6 +551,39 @@ REMOTE_POST_PATHS = {
     "/api/run",
     "/api/shell",
     "/api/cctv/event",
+}
+
+# ============================================================
+# 라이브 CCTV 및 PC 전용 API 경로
+# ============================================================
+
+NEW_REMOTE_GET_PATHS = {
+    "/api/cctv/live/status",
+    "/api/cctv/live/latest.jpg",
+    "/api/pc/status",
+    "/api/cctv/events",
+}
+
+NEW_REMOTE_POST_PATHS = {
+    "/api/cctv/live/request",
+    "/api/cctv/live/stop",
+    "/api/cctv/live/frame",
+    "/api/pc/monitor/off",
+    "/api/pc/restart",
+}
+
+NEW_REMOTE_PATHS = (
+    NEW_REMOTE_GET_PATHS | NEW_REMOTE_POST_PATHS
+)
+
+REMOTE_GET_PATHS.update(NEW_REMOTE_GET_PATHS)
+REMOTE_POST_PATHS.update(NEW_REMOTE_POST_PATHS)
+
+# 본문이 없는 POST 요청도 허용하는 경로
+OPTIONAL_BODY_POST_PATHS = {
+    "/api/cctv/live/request",
+    "/api/cctv/live/stop",
+    "/api/pc/monitor/off",
 }
 
 ALL_PATHS = {
@@ -123,6 +633,265 @@ def now_iso():
     return now_kst().isoformat(timespec="seconds")
 
 
+# ============================================================
+# 온디맨드 라이브 CCTV
+# ============================================================
+
+def _live_clear_locked():
+    """LIVE_LOCK을 획득한 상태에서 현재 라이브 세션을 초기화한다."""
+
+    LIVE_STATE["deadline"] = 0.0
+    LIVE_STATE["requestedAt"] = None
+    LIVE_STATE["viewer"] = ""
+    LIVE_STATE["frame"] = None
+    LIVE_STATE["lastFrameAt"] = None
+    LIVE_STATE["note"] = ""
+
+    # frames는 서버 실행 이후 누적 수이므로 초기화하지 않는다.
+
+
+def _live_remaining_locked():
+    """라이브 요청의 남은 TTL을 초 단위로 반환한다."""
+
+    remaining = (
+        LIVE_STATE["deadline"] - time.monotonic()
+    )
+
+    if remaining <= 0:
+        _live_clear_locked()
+        return 0
+
+    return math.ceil(remaining)
+
+
+def cctv_live_request(payload):
+    """라이브 요청을 시작하거나 기존 요청의 TTL을 갱신한다."""
+
+    ttl = payload.get("ttl", LIVE_DEFAULT_TTL)
+    viewer = payload.get("viewer", "")
+
+    if (
+        type(ttl) is not int
+        or not 1 <= ttl <= LIVE_MAX_TTL
+    ):
+        raise RemoteError(
+            400,
+            "invalid_ttl"
+        )
+
+    if not isinstance(viewer, str):
+        raise RemoteError(
+            400,
+            "invalid_viewer"
+        )
+
+    with LIVE_LOCK:
+        # 이전 요청이 만료되었다면 이전 JPEG를 제거한다.
+        _live_remaining_locked()
+
+        requested_at = now_kst().isoformat(
+            timespec="milliseconds"
+        )
+
+        LIVE_STATE["deadline"] = (
+            time.monotonic() + ttl
+        )
+
+        LIVE_STATE["requestedAt"] = requested_at
+        LIVE_STATE["viewer"] = viewer.strip()[:200]
+
+        return {
+            "ok": True,
+            "active": True,
+            "expiresIn": ttl,
+            "requestedAt": requested_at
+        }
+
+
+def cctv_live_stop():
+    """현재 라이브 요청을 즉시 종료한다."""
+
+    with LIVE_LOCK:
+        _live_clear_locked()
+
+    return {
+        "ok": True,
+        "active": False
+    }
+
+
+def cctv_live_status():
+    """라이브 요청 및 최신 프레임 상태를 반환한다."""
+
+    with LIVE_LOCK:
+        remaining = _live_remaining_locked()
+        frame = LIVE_STATE["frame"]
+
+        return {
+            "ok": True,
+            "active": remaining > 0,
+            "expiresIn": remaining,
+            "hasFrame": frame is not None,
+            "lastFrameAt": LIVE_STATE["lastFrameAt"],
+            "frames": LIVE_STATE["frames"],
+            "frameBytes": (
+                len(frame)
+                if frame is not None
+                else 0
+            )
+        }
+
+
+def _live_frame_timestamp(timestamp):
+    """epoch 밀리초를 한국 표준시 ISO8601 문자열로 변환한다."""
+
+    if timestamp is None:
+        return now_kst().isoformat(
+            timespec="milliseconds"
+        )
+
+    if type(timestamp) not in (int, float):
+        raise RemoteError(
+            400,
+            "invalid_timestamp"
+        )
+
+    try:
+        epoch = timestamp / 1000
+
+        if not math.isfinite(epoch) or epoch <= 0:
+            raise ValueError("invalid timestamp")
+
+        return datetime.fromtimestamp(
+            epoch,
+            KST
+        ).isoformat(
+            timespec="milliseconds"
+        )
+
+    except (ValueError, OSError, OverflowError):
+        raise RemoteError(
+            400,
+            "invalid_timestamp"
+        )
+
+
+def cctv_live_frame(payload):
+    """라이브 요청이 활성 상태일 때 최신 JPEG 한 장을 저장한다."""
+
+    with LIVE_LOCK:
+        remaining = _live_remaining_locked()
+
+        if remaining <= 0:
+            raise RemoteError(
+                409,
+                "live_not_requested"
+            )
+
+        encoded = payload.get("imageBase64")
+        timestamp = payload.get("timestamp")
+        note = payload.get("note", "")
+
+        if not isinstance(encoded, str) or not encoded.strip():
+            raise RemoteError(
+                400,
+                "image_required"
+            )
+
+        if not isinstance(note, str):
+            raise RemoteError(
+                400,
+                "invalid_note"
+            )
+
+        encoded = encoded.strip()
+
+        prefix = "data:image/jpeg;base64,"
+
+        if encoded.startswith(prefix):
+            encoded = encoded[len(prefix):]
+
+        # Base64 인코딩 상태에서 허용 가능한 최대 길이
+        max_encoded_bytes = (
+            (LIVE_MAX_FRAME_BYTES + 2) // 3 * 4
+        )
+
+        if len(encoded) > max_encoded_bytes:
+            raise RemoteError(
+                413,
+                "image_too_large"
+            )
+
+        try:
+            frame = base64.b64decode(
+                encoded,
+                validate=True
+            )
+
+        except (binascii.Error, ValueError):
+            raise RemoteError(
+                400,
+                "invalid_image"
+            )
+
+        if len(frame) > LIVE_MAX_FRAME_BYTES:
+            raise RemoteError(
+                413,
+                "image_too_large"
+            )
+
+        # JPEG SOI 및 EOI 시그니처 검증
+        if (
+            len(frame) < 5
+            or not frame.startswith(b"\xff\xd8\xff")
+            or not frame.endswith(b"\xff\xd9")
+        ):
+            raise RemoteError(
+                400,
+                "invalid_jpeg"
+            )
+
+        frame_at = _live_frame_timestamp(timestamp)
+
+        # 디코딩 및 검증 도중 TTL이 만료됐는지 다시 확인한다.
+        remaining = _live_remaining_locked()
+
+        if remaining <= 0:
+            raise RemoteError(
+                409,
+                "live_not_requested"
+            )
+
+        # 이전 프레임을 덮어쓰므로 저장 목록이 증가하지 않는다.
+        LIVE_STATE["frame"] = frame
+        LIVE_STATE["lastFrameAt"] = frame_at
+        LIVE_STATE["note"] = note.strip()[:500]
+        LIVE_STATE["frames"] += 1
+
+        return {
+            "ok": True,
+            "active": True,
+            "expiresIn": remaining,
+            "bytes": len(frame)
+        }
+
+
+def cctv_live_latest():
+    """현재 라이브 세션의 최신 JPEG 바이트를 반환한다."""
+
+    with LIVE_LOCK:
+        remaining = _live_remaining_locked()
+        frame = LIVE_STATE["frame"]
+
+        if remaining <= 0 or frame is None:
+            raise RemoteError(
+                404,
+                "frame_not_found"
+            )
+
+        return frame
+
+
 def update_timestamp(data):
     """서버 기준으로 최종 갱신 시각을 설정한다."""
 
@@ -160,6 +929,230 @@ def get_port():
         )
 
     return port
+
+
+# ============================================================
+# CCTV 이벤트 피드
+# ============================================================
+
+CCTV_EVENT_FIELDS = (
+    "timestamp",
+    "score",
+    "note",
+    "image",
+    "bytes"
+)
+
+CCTV_EVENT_DEFAULT_LIMIT = 20
+CCTV_EVENT_MAX_LIMIT = 50
+CCTV_EVENT_LOOKBACK_DAYS = 3
+
+
+def _parse_event_timestamp(value):
+    """
+    ISO8601 또는 epoch 초/ms를 datetime으로 변환한다.
+    시간대가 없는 ISO 문자열은 KST로 해석한다.
+    """
+
+    if isinstance(value, bool):
+        raise ValueError("invalid timestamp")
+
+    if isinstance(value, str):
+        text = value.strip()
+
+        if not text:
+            raise ValueError("empty timestamp")
+
+        try:
+            numeric = float(text)
+
+        except ValueError:
+            parsed = datetime.fromisoformat(text)
+
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=KST)
+
+            return parsed.astimezone(KST)
+
+    elif isinstance(value, (int, float)):
+        numeric = float(value)
+
+    else:
+        raise ValueError("invalid timestamp")
+
+    if not math.isfinite(numeric):
+        raise ValueError("invalid timestamp")
+
+    # 기존 remote_api.py의 epoch 밀리초 판별 기준과 호환
+    if abs(numeric) > 100000000000:
+        numeric /= 1000.0
+
+    return datetime.fromtimestamp(
+        numeric,
+        KST
+    )
+
+
+def _iter_cctv_events(today, since_at):
+    """최근 3일치 JSONL에서 유효한 이벤트만 순회한다."""
+
+    for offset in range(CCTV_EVENT_LOOKBACK_DAYS):
+
+        date = today - timedelta(days=offset)
+
+        events_file = (
+            BASE_DIR
+            / "cctv"
+            / date.isoformat()
+            / "events.jsonl"
+        )
+
+        try:
+            source = events_file.open("rb")
+
+        except FileNotFoundError:
+            continue
+
+        with source:
+            for raw_line in source:
+
+                if not raw_line.strip():
+                    continue
+
+                try:
+                    event = json.loads(
+                        raw_line,
+                        parse_constant=reject_json_constant
+                    )
+
+                    if not isinstance(event, dict):
+                        continue
+
+                    timestamp = _parse_event_timestamp(
+                        event.get("timestamp")
+                    )
+
+                    if (
+                        since_at is not None
+                        and timestamp <= since_at
+                    ):
+                        continue
+
+                    item = {
+                        key: event.get(key)
+                        for key in CCTV_EVENT_FIELDS
+                    }
+
+                    # 잘못된 유니코드, NaN 등 응답 불가 값도 제외한다.
+                    encode_json(item)
+
+                except (
+                    ValueError,
+                    TypeError,
+                    OSError,
+                    OverflowError,
+                    RecursionError
+                ):
+                    continue
+
+                yield timestamp, item
+
+
+def cctv_events(since=None, limit=None):
+    """최근 CCTV 이벤트를 최신순으로 반환한다."""
+
+    since_at = None
+
+    if since is not None:
+        try:
+            since_at = _parse_event_timestamp(since)
+
+        except (
+            ValueError,
+            TypeError,
+            OSError,
+            OverflowError
+        ):
+            raise RemoteError(
+                400,
+                "invalid_since"
+            )
+
+    if limit is None:
+        limit = CCTV_EVENT_DEFAULT_LIMIT
+
+    else:
+        try:
+            if isinstance(limit, bool):
+                raise ValueError("invalid limit")
+
+            limit = int(limit)
+
+        except (
+            TypeError,
+            ValueError,
+            OverflowError
+        ):
+            raise RemoteError(
+                400,
+                "invalid_limit"
+            )
+
+    if limit <= 0:
+        raise RemoteError(
+            400,
+            "invalid_limit"
+        )
+
+    limit = min(
+        limit,
+        CCTV_EVENT_MAX_LIMIT
+    )
+
+    today = now_kst().date()
+
+    # remote_api.py의 CCTV 이벤트 쓰기와 동기화한다.
+    # Windows에서 events.jsonl 읽기와 os.replace가 충돌하는 것을
+    # 방지하기 위해 기존 브리지 인스턴스의 잠금을 공유한다.
+    bridge_lock = getattr(
+        REMOTE_BRIDGE,
+        "_write_lock",
+        None
+    )
+
+    read_lock = (
+        bridge_lock
+        if bridge_lock is not None
+        else nullcontext()
+    )
+
+    with read_lock:
+        # 전체 이벤트를 메모리에 저장하지 않고
+        # 최신 limit+1개의 항목만 유지한다.
+        newest = heapq.nlargest(
+            limit + 1,
+            _iter_cctv_events(
+                today,
+                since_at
+            ),
+            key=lambda row: row[0]
+        )
+
+    has_more = len(newest) > limit
+
+    events = [
+        item
+        for _, item in newest[:limit]
+    ]
+
+    return {
+        "ok": True,
+        "events": events,
+        "serverTime": now_kst().isoformat(
+            timespec="milliseconds"
+        ),
+        "hasMore": has_more
+    }
 
 
 def int_query(value, default):
@@ -813,6 +1806,44 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
             # 응답 도중 클라이언트가 연결을 종료한 경우이다.
             self.close_connection = True
 
+    def send_live_jpeg(self, frame):
+        """최신 라이브 JPEG를 HTTP 바이너리 응답으로 전송한다."""
+
+        if not isinstance(frame, bytes) or not frame:
+            self.send_api_error(
+                404,
+                "frame_not_found"
+            )
+
+            return
+
+        try:
+            self.send_response(200)
+
+            self.send_header(
+                "Content-Type",
+                "image/jpeg"
+            )
+
+            self.send_header(
+                "Content-Length",
+                str(len(frame))
+            )
+
+            self.send_header(
+                "Cache-Control",
+                "no-store"
+            )
+
+            self.end_headers()
+
+            if getattr(self, "command", "") != "HEAD":
+                self.wfile.write(frame)
+                self.wfile.flush()
+
+        except OSError:
+            self.close_connection = True
+
     def send_api_error(
         self,
         status_code,
@@ -1084,12 +2115,17 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
     # --------------------------------------------------------
 
     def handle_remote_request(self, path, query):
-        """원격 브리지 요청을 인증·본문 검증 후 실행한다."""
+        """원격 API 요청을 인증·본문 검증 후 실행한다."""
 
         if not self.require_authentication():
             return
 
-        if REMOTE_BRIDGE is None:
+        # 신규 전용 API는 RemoteBridge 인스턴스가 없어도 동작한다.
+        # 기존 브리지 API의 동작은 그대로 유지한다.
+        if (
+            REMOTE_BRIDGE is None
+            and path not in NEW_REMOTE_PATHS
+        ):
             self.send_api_error(
                 501,
                 "remote_api_missing"
@@ -1100,10 +2136,40 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
         body = None
 
         if getattr(self, "command", "GET") == "POST":
-            body = self.read_json_body()
 
-            if body is None:
-                return
+            content_lengths = self.headers.get_all(
+                "Content-Length",
+                []
+            )
+
+            transfer_encoding = self.headers.get(
+                "Transfer-Encoding"
+            )
+
+            empty_body = (
+                not content_lengths
+                or (
+                    len(content_lengths) == 1
+                    and bool(content_lengths[0].strip())
+                    and all(
+                        char == "0"
+                        for char in content_lengths[0].strip()
+                    )
+                )
+            )
+
+            if (
+                path in OPTIONAL_BODY_POST_PATHS
+                and transfer_encoding is None
+                and empty_body
+            ):
+                body = {}
+
+            else:
+                body = self.read_json_body()
+
+                if body is None:
+                    return
 
         try:
             data = self.dispatch_remote(
@@ -1113,14 +2179,27 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
             )
 
         except RemoteError as error:
-            self.send_json(
-                error.status,
-                {
-                    "ok": False,
-                    "error": error.error,
-                    "message": error.message
-                }
-            )
+
+            # 신규 API에서 message가 없는 오류는
+            # {"ok": false, "error": "..."} 형식으로 반환한다.
+            if (
+                path in NEW_REMOTE_PATHS
+                and not error.message
+            ):
+                self.send_api_error(
+                    error.status,
+                    error.error
+                )
+
+            else:
+                self.send_json(
+                    error.status,
+                    {
+                        "ok": False,
+                        "error": error.error,
+                        "message": error.message
+                    }
+                )
 
             return
 
@@ -1136,6 +2215,11 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
 
             return
 
+        # 라이브 JPEG는 JSON으로 인코딩하지 않고 직접 전송한다.
+        if path == "/api/cctv/live/latest.jpg":
+            self.send_live_jpeg(data)
+            return
+
         self.send_json(
             200,
             data
@@ -1145,6 +2229,56 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
         """경로별로 원격 브리지 함수를 호출한다."""
 
         payload = body if isinstance(body, dict) else {}
+
+        # ----------------------------------------------------
+        # 온디맨드 라이브 CCTV
+        # ----------------------------------------------------
+
+        if path == "/api/cctv/live/request":
+            return cctv_live_request(payload)
+
+        if path == "/api/cctv/live/stop":
+            return cctv_live_stop()
+
+        if path == "/api/cctv/live/status":
+            return cctv_live_status()
+
+        if path == "/api/cctv/live/frame":
+            return cctv_live_frame(payload)
+
+        if path == "/api/cctv/live/latest.jpg":
+            return cctv_live_latest()
+
+        # ----------------------------------------------------
+        # 집 PC 상태 및 전용 원격 제어
+        # ----------------------------------------------------
+
+        if path == "/api/pc/status":
+            return pc_status()
+
+        if path == "/api/pc/monitor/off":
+            return pc_monitor_off()
+
+        if path == "/api/pc/restart":
+            return pc_restart(payload)
+
+        # ----------------------------------------------------
+        # CCTV 이벤트 피드
+        # ----------------------------------------------------
+
+        if path == "/api/cctv/events":
+            return cctv_events(
+                since=self.query_value(
+                    query,
+                    "since"
+                ),
+                limit=self.query_value(
+                    query,
+                    "limit"
+                )
+            )
+
+        # 아래부터 기존 RemoteBridge 분기 유지
 
         if path == "/api/info":
             return REMOTE_BRIDGE.info()
