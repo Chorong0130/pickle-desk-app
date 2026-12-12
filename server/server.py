@@ -377,54 +377,61 @@ def pc_status():
 # ============================================================
 
 def pc_monitor_off():
-    """Windows 세션을 유지하면서 모니터 전원만 끈다."""
+    import ctypes
+    import threading
+    from ctypes import wintypes
 
-    if os.name != "nt":
-        raise RemoteError(
-            501,
-            "windows_only"
-        )
+    errors = []
 
-    HWND_BROADCAST = 0xFFFF
-    WM_SYSCOMMAND = 0x0112
-    SC_MONITORPOWER = 0xF170
-    MONITOR_OFF = 2
+    def send():
+        try:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            f = user32.SendMessageTimeoutW
+            f.argtypes = [
+                wintypes.HWND,
+                wintypes.UINT,
+                wintypes.WPARAM,
+                wintypes.LPARAM,
+                wintypes.UINT,
+                wintypes.UINT,
+                ctypes.POINTER(ctypes.c_size_t),
+            ]
+            f.restype = ctypes.c_ssize_t
+
+            result = ctypes.c_size_t()
+            ctypes.set_last_error(0)
+            ok = f(
+                0xFFFF,  # HWND_BROADCAST
+                0x0112,  # WM_SYSCOMMAND
+                0xF170,  # SC_MONITORPOWER
+                2,       # OFF
+                0x0002 | 0x0001,  # SMTO_ABORTIFHUNG | SMTO_BLOCK
+                2000,
+                ctypes.byref(result),
+            )
+            if not ok:
+                error = ctypes.get_last_error()
+                if error == 1460:  # ERROR_TIMEOUT: best-effort success
+                    return
+                if error:
+                    raise ctypes.WinError(error)
+                raise OSError("SendMessageTimeoutW failed without a Win32 error code")
+        except Exception as exc:
+            errors.append(exc)
 
     try:
-        user32 = ctypes.WinDLL(
-            "user32",
-            use_last_error=True
-        )
+        # HWND_BROADCAST's timeout is per window, not per call.
+        # Limit the HTTP handler's wait independently of the Win32 call.
+        worker = threading.Thread(target=send, name="monitor-off", daemon=True)
+        worker.start()
+        worker.join(timeout=2.0)
+        if errors:
+            raise errors[0]
+    except Exception as exc:
+        raise RemoteError(500, "monitor_off_failed", str(exc)) from exc
 
-        function = user32.SendMessageW
-
-        function.argtypes = [
-            wintypes.HWND,
-            wintypes.UINT,
-            wintypes.WPARAM,
-            wintypes.LPARAM
-        ]
-
-        function.restype = ctypes.c_ssize_t
-
-        function(
-            HWND_BROADCAST,
-            WM_SYSCOMMAND,
-            SC_MONITORPOWER,
-            MONITOR_OFF
-        )
-
-    except Exception as error:
-        raise RemoteError(
-            500,
-            "monitor_off_failed",
-            str(error)
-        ) from error
-
-    return {
-        "ok": True,
-        "action": "monitor_off"
-    }
+    # Success means the request was attempted, not that the display is off.
+    return {"ok": True, "action": "monitor_off"}
 
 
 def pc_restart(payload):
