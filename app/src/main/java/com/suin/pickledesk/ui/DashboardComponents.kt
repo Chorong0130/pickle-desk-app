@@ -37,6 +37,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -2276,7 +2280,28 @@ fun MoneySection(
         )
     ) {
         if (items.isEmpty()) {
-            EmptyState()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                EmptyState(
+                    R.string.money_empty_hint
+                )
+
+                if (onEdit != null) {
+                    Text(
+                        text = stringResource(
+                            R.string.money_empty_sub
+                        ),
+                        color = DeskColors.TextSecondary,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
         }
 
         items.forEachIndexed { index, item ->
@@ -2285,73 +2310,98 @@ fun MoneySection(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        vertical = if (index == 0) 6.dp else 2.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (index == 0) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = item.label,
+                            color = DeskColors.TextSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
 
-            if (index == 0) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = item.label,
-                        color = DeskColors.TextSecondary,
-                        fontSize = 13.sp
-                    )
-
-                    Text(
-                        text = item.value.ifBlank {
-                            stringResource(
-                                R.string.value_unknown
-                            )
-                        },
-                        color = DeskColors.Green,
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-            } else {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = item.label,
-                        color = DeskColors.TextSecondary,
-                        fontSize = 13.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    Text(
-                        text = item.value.ifBlank {
-                            stringResource(
-                                R.string.value_unknown
-                            )
-                        },
-                        color = DeskColors.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            if (onEdit != null) {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        onEdit(index)
+                        Text(
+                            text = item.value.ifBlank {
+                                stringResource(
+                                    R.string.value_unknown
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = DeskColors.Green,
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                ) {
-                    Text(
-                        text = "수정",
-                        color = DeskColors.Blue,
-                        fontSize = 12.sp
-                    )
+                } else {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = item.label,
+                            color = DeskColors.TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Text(
+                            text = item.value.ifBlank {
+                                stringResource(
+                                    R.string.value_unknown
+                                )
+                            },
+                            modifier = Modifier.widthIn(max = 200.dp),
+                            color = DeskColors.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-            }
+
+                if (onEdit != null) {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onEdit(index)
+                        },
+                        modifier = Modifier
+                            .widthIn(min = 56.dp)
+                            .heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(
+                            horizontal = 12.dp,
+                            vertical = 8.dp
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.money_edit
+                            ),
+                            color = DeskColors.Blue,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
         }
     }
