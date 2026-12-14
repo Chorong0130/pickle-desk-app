@@ -21,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,6 +40,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.delay
 
 
 private const val MAX_VISIBLE_SCHEDULE_ITEMS = 8
@@ -57,19 +59,15 @@ private data class ScheduleDisplayItem(
     val subtitle: String,
     val deviceEvent: Boolean,
     val fallbackDate: String = "",
-    val remote: ScheduleItem? = null
+    val remote: ScheduleItem? = null,
+    val endMillis: Long? = null
 )
-
 
 private data class ParsedRemoteDate(
-    val millis: Long,
-    val allDay: Boolean
-)
-
-
-private data class RemoteDatePattern(
-    val pattern: String,
-    val allDay: Boolean
+    val beginMillis: Long,
+    val allDay: Boolean,
+    val endMillis: Long,
+    val isDateRange: Boolean = false
 )
 
 
@@ -99,15 +97,25 @@ fun ScheduleCalendarSection(
         mutableStateOf(false)
     }
 
+    val scheduleNow = produceState(
+        initialValue = System.currentTimeMillis()
+    ) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }.value
+
     val mergedItems = remember(
         remoteItems,
         calendar.events,
-        calendar.permissionGranted
+        calendar.permissionGranted,
+        scheduleNow
     ) {
-
         mergeScheduleItems(
             remoteItems = remoteItems,
-            calendar = calendar
+            calendar = calendar,
+            now = scheduleNow
         )
     }
 
@@ -1182,214 +1190,339 @@ private fun CalendarSelectionButton(
 
 private fun mergeScheduleItems(
     remoteItems: List<ScheduleItem>,
-    calendar: CalendarSnapshot
+    calendar: CalendarSnapshot,
+    now: Long = System.currentTimeMillis()
 ): List<ScheduleDisplayItem> {
 
-    val result =
-        mutableListOf<ScheduleDisplayItem>()
+    val remote = remoteItems.mapNotNull { item ->
 
-
-    // ---------------------------------------------------------
-    // Remote status.json schedule items
-    // ---------------------------------------------------------
-
-    remoteItems.forEach { item ->
-
-        val parsedDate =
-            parseRemoteScheduleDate(
-                item.date
+        val parsed = parseRemoteScheduleDate(
+            rawDate = item.date,
+            now = now
+        )?.let {
+            resolveRemoteScheduleTimes(
+                item = item,
+                parsed = it
             )
+        }
 
-        result.add(
-            ScheduleDisplayItem(
-                beginMillis =
-                    parsedDate?.millis,
+        // 날짜 파싱 실패 항목은 유지
+        // 종료 시각을 확인할 수 있는 경우만 제외
+        if (parsed != null &&
+            parsed.endMillis < now
+        ) {
+            return@mapNotNull null
+        }
 
-                allDay =
-                    parsedDate?.allDay ?: false,
-
-                title =
-                    item.title,
-
-                subtitle =
-                    item.sub,
-
-                deviceEvent =
-                    false,
-
-                fallbackDate =
-                    item.date,
-
-                remote =
-                    item
-            )
+        ScheduleDisplayItem(
+            beginMillis = parsed?.beginMillis,
+            endMillis = parsed?.endMillis,
+            allDay = parsed?.allDay ?: true,
+            title = item.title,
+            subtitle = item.sub,
+            deviceEvent = false,
+            fallbackDate = item.date,
+            remote = item
         )
     }
 
+    val device = if (calendar.permissionGranted) {
+        calendar.events.mapNotNull { event ->
 
-    // ---------------------------------------------------------
-    // Android CalendarProvider events
-    // ---------------------------------------------------------
+            val effectiveEnd = resolveDeviceScheduleEnd(
+                beginMillis = event.beginMillis,
+                endMillis = event.endMillis,
+                allDay = event.allDay
+            )
 
-    if (calendar.permissionGranted) {
-
-        calendar.events.forEach { event ->
-
-            // All-day CalendarProvider values use UTC midnight.
-            // Preserve the original civil date when displaying
-            // or sorting them in the device's local timezone.
-            val displayBegin = if (
-                event.allDay
-            ) {
-
-                calendarUtcDateToLocalMidnight(
-                    event.beginMillis
-                )
-
-            } else {
-
-                event.beginMillis
+            if (effectiveEnd < now) {
+                return@mapNotNull null
             }
 
-            result.add(
-                ScheduleDisplayItem(
-                    beginMillis =
-                        displayBegin,
-
-                    allDay =
-                        event.allDay,
-
-                    title =
-                        event.title,
-
-                    subtitle =
-                        event.calendarName,
-
-                    deviceEvent =
-                        true
-                )
+            ScheduleDisplayItem(
+                beginMillis = event.beginMillis,
+                endMillis = effectiveEnd,
+                allDay = event.allDay,
+                title = event.title,
+                subtitle = listOf(
+                    event.calendarName.orEmpty(),
+                    event.notes.orEmpty()
+                ).filter {
+                    it.isNotBlank()
+                }.joinToString(" · "),
+                deviceEvent = true,
+                remote = null
             )
         }
+    } else {
+        emptyList()
     }
 
-
-    // Unparseable remote dates remain visible instead of
-    // being discarded or assigned an invented timestamp.
-    // They are sorted after all successfully parsed events.
-    return result.sortedWith(
-        compareBy<ScheduleDisplayItem> {
-
-            it.beginMillis ?: Long.MAX_VALUE
-
-        }.thenBy {
-
-            if (it.allDay) 0 else 1
-        }
-    ).take(
-        MAX_VISIBLE_SCHEDULE_ITEMS
-    )
+    return (remote + device)
+        .sortedWith(
+            compareBy<ScheduleDisplayItem> {
+                it.beginMillis == null
+            }.thenBy {
+                it.beginMillis ?: Long.MAX_VALUE
+            }.thenBy {
+                !it.allDay
+            }
+        )
+        .take(MAX_VISIBLE_SCHEDULE_ITEMS)
 }
-
 
 // -------------------------------------------------------------
 // Remote schedule date parsing
 // -------------------------------------------------------------
 
-private fun parseRemoteScheduleDate(
-    rawDate: String
-): ParsedRemoteDate? {
+private val scheduleTimeZone =
+    TimeZone.getTimeZone("Asia/Seoul")
 
-    val normalized =
-        rawDate.trim()
+private val scheduleWeekdaySuffix = Regex(
+    """\s*(?:\([월화수목금토일](?:요일)?\)|[월화수목금토일](?:요일)?)\s*$"""
+)
 
-    if (normalized.isBlank()) {
+private val scheduleShortDatePattern = Regex(
+    """^(\d{1,2})/(\d{1,2})$"""
+)
 
+private val scheduleDateRangePattern = Regex(
+    """^(\d{1,2})/(\d{1,2})\s*[~～]\s*(?:(\d{1,2})/)?(\d{1,2})$"""
+)
+
+private val scheduleFullDatePattern = Regex(
+    """^(\d{4})([-./])(\d{1,2})\2(\d{1,2})$"""
+)
+
+private const val SCHEDULE_CLOCK =
+    """(?:[01]?\d|2[0-3]):[0-5]\d"""
+
+private val scheduleTimeRangePattern = Regex(
+    """(?<!\d)($SCHEDULE_CLOCK)\s*[~～–—-]\s*($SCHEDULE_CLOCK)(?!\d)"""
+)
+
+private val scheduleSingleTimePattern = Regex(
+    """(?<!\d)($SCHEDULE_CLOCK)(?!\d)"""
+)
+
+private val scheduleDateTimeFormats = listOf(
+    "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+    "yyyy-MM-dd'T'HH:mm:ssXXX",
+    "yyyy-MM-dd'T'HH:mmXXX",
+    "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+    "yyyy-MM-dd'T'HH:mm:ssZ",
+    "yyyy-MM-dd'T'HH:mmZ",
+    "yyyy-MM-dd'T'HH:mm:ss.SSS",
+    "yyyy-MM-dd'T'HH:mm:ss",
+    "yyyy-MM-dd'T'HH:mm",
+    "yyyy-MM-dd HH:mm:ss",
+    "yyyy-MM-dd HH:mm",
+    "yyyy.MM.dd HH:mm:ss",
+    "yyyy.MM.dd HH:mm",
+    "yyyy/MM/dd HH:mm:ss",
+    "yyyy/MM/dd HH:mm"
+)
+
+private fun scheduleCalendar(
+    millis: Long
+): Calendar {
+    return Calendar.getInstance(
+        scheduleTimeZone,
+        Locale.KOREA
+    ).apply {
+        timeInMillis = millis
+    }
+}
+
+private fun scheduleStartOfDay(
+    millis: Long
+): Long {
+    return scheduleCalendar(millis).apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+private fun scheduleEndOfDay(
+    millis: Long
+): Long {
+    return scheduleCalendar(millis).apply {
+        set(Calendar.HOUR_OF_DAY, 23)
+        set(Calendar.MINUTE, 59)
+        set(Calendar.SECOND, 59)
+        set(Calendar.MILLISECOND, 999)
+    }.timeInMillis
+}
+
+private fun scheduleDateAtYear(
+    reference: Calendar,
+    year: Int,
+    month: Int,
+    day: Int
+): Long? {
+    if (month !in 1..12 || day !in 1..31) {
         return null
     }
 
-    val supportedPatterns = listOf(
+    return try {
+        (reference.clone() as Calendar).apply {
+            isLenient = false
 
-        RemoteDatePattern(
-            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
-            false
-        ),
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month - 1)
+            set(Calendar.DAY_OF_MONTH, day)
 
-        RemoteDatePattern(
-            "yyyy-MM-dd'T'HH:mm:ssXXX",
-            false
-        ),
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
 
-        RemoteDatePattern(
-            "yyyy-MM-dd'T'HH:mmXXX",
-            false
-        ),
-
-        RemoteDatePattern(
-            "yyyy-MM-dd'T'HH:mm:ss.SSS",
-            false
-        ),
-
-        RemoteDatePattern(
-            "yyyy-MM-dd'T'HH:mm:ss",
-            false
-        ),
-
-        RemoteDatePattern(
-            "yyyy-MM-dd'T'HH:mm",
-            false
-        ),
-
-        RemoteDatePattern(
-            "yyyy-MM-dd HH:mm:ss",
-            false
-        ),
-
-        RemoteDatePattern(
-            "yyyy-MM-dd HH:mm",
-            false
-        ),
-
-        RemoteDatePattern(
-            "yyyy.MM.dd HH:mm",
-            false
-        ),
-
-        RemoteDatePattern(
-            "yyyy/MM/dd HH:mm",
-            false
-        ),
-
-        RemoteDatePattern(
-            "yyyy-MM-dd",
-            true
-        ),
-
-        RemoteDatePattern(
-            "yyyy.MM.dd",
-            true
-        ),
-
-        RemoteDatePattern(
-            "yyyy/MM/dd",
-            true
-        )
+private fun resolveScheduleYear(
+    month: Int,
+    day: Int,
+    now: Long
+): Long? {
+    val today = scheduleCalendar(
+        scheduleStartOfDay(now)
     )
 
-    supportedPatterns.forEach { option ->
+    val currentYear = today.get(Calendar.YEAR)
 
-        val parsed =
-            parseCalendarDateStrict(
-                value = normalized,
+    return listOf(
+        currentYear - 1,
+        currentYear,
+        currentYear + 1
+    ).mapNotNull { year ->
+        scheduleDateAtYear(
+            reference = today,
+            year = year,
+            month = month,
+            day = day
+        )
+    }.minByOrNull { candidate ->
+        kotlin.math.abs(candidate - now)
+    }
+}
 
-                pattern = option.pattern
-            )
+private fun parseRemoteScheduleDate(
+    rawDate: String,
+    now: Long = System.currentTimeMillis()
+): ParsedRemoteDate? {
+    val date = rawDate.trim()
+        .replace(scheduleWeekdaySuffix, "")
+        .trim()
 
-        if (parsed != null) {
+    if (date.isEmpty()) {
+        return null
+    }
 
+    val today = scheduleCalendar(
+        scheduleStartOfDay(now)
+    )
+
+    // M/d~d 또는 M/d~M/d
+    scheduleDateRangePattern.matchEntire(date)?.let { match ->
+        val startMonth = match.groupValues[1].toInt()
+        val startDay = match.groupValues[2].toInt()
+
+        val endMonth = match.groupValues[3]
+            .toIntOrNull() ?: startMonth
+
+        val endDay = match.groupValues[4].toInt()
+
+        val begin = resolveScheduleYear(
+            month = startMonth,
+            day = startDay,
+            now = now
+        ) ?: return null
+
+        val startYear = scheduleCalendar(begin)
+            .get(Calendar.YEAR)
+
+        val endYear = if (endMonth < startMonth) {
+            startYear + 1
+        } else {
+            startYear
+        }
+
+        val endDate = scheduleDateAtYear(
+            reference = today,
+            year = endYear,
+            month = endMonth,
+            day = endDay
+        ) ?: return null
+
+        if (endDate < begin) {
+            return null
+        }
+
+        return ParsedRemoteDate(
+            beginMillis = begin,
+            allDay = true,
+            endMillis = scheduleEndOfDay(endDate),
+            isDateRange = true
+        )
+    }
+
+    // M/d 또는 M/d (E)
+    scheduleShortDatePattern.matchEntire(date)?.let { match ->
+        val begin = resolveScheduleYear(
+            month = match.groupValues[1].toInt(),
+            day = match.groupValues[2].toInt(),
+            now = now
+        ) ?: return null
+
+        return ParsedRemoteDate(
+            beginMillis = begin,
+            allDay = true,
+            endMillis = scheduleEndOfDay(begin)
+        )
+    }
+
+    // yyyy-MM-dd, yyyy.MM.dd, yyyy/MM/dd
+    scheduleFullDatePattern.matchEntire(date)?.let { match ->
+        val begin = scheduleDateAtYear(
+            reference = today,
+            year = match.groupValues[1].toInt(),
+            month = match.groupValues[3].toInt(),
+            day = match.groupValues[4].toInt()
+        ) ?: return null
+
+        return ParsedRemoteDate(
+            beginMillis = begin,
+            allDay = true,
+            endMillis = scheduleEndOfDay(begin)
+        )
+    }
+
+    // 기존 ISO 계열 날짜 및 시각
+    for (pattern in scheduleDateTimeFormats) {
+        val formatter = SimpleDateFormat(
+            pattern,
+            Locale.US
+        ).apply {
+            isLenient = false
+            timeZone = scheduleTimeZone
+        }
+
+        val position = ParsePosition(0)
+        val parsed = formatter.parse(date, position)
+
+        if (parsed != null &&
+            position.index == date.length
+        ) {
             return ParsedRemoteDate(
-                millis = parsed,
-
-                allDay = option.allDay
+                beginMillis = parsed.time,
+                allDay = false,
+                endMillis = parsed.time
             )
         }
     }
@@ -1397,6 +1530,120 @@ private fun parseRemoteScheduleDate(
     return null
 }
 
+private fun scheduleMillisAtTime(
+    dateMillis: Long,
+    clock: String
+): Long {
+    val parts = clock.split(":")
+
+    return scheduleCalendar(dateMillis).apply {
+        set(Calendar.HOUR_OF_DAY, parts[0].toInt())
+        set(Calendar.MINUTE, parts[1].toInt())
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+}
+
+private fun resolveRemoteScheduleTimes(
+    item: ScheduleItem,
+    parsed: ParsedRemoteDate
+): ParsedRemoteDate {
+    // 날짜 범위는 마지막 날 자정 직전까지 유지
+    if (parsed.isDateRange) {
+        return parsed
+    }
+
+    val text = "${item.title} ${item.sub}"
+
+    val range = scheduleTimeRangePattern.find(text)
+
+    if (range != null) {
+        val begin = scheduleMillisAtTime(
+            parsed.beginMillis,
+            range.groupValues[1]
+        )
+
+        var end = scheduleMillisAtTime(
+            parsed.beginMillis,
+            range.groupValues[2]
+        )
+
+        // 자정을 넘어가는 일정
+        if (end < begin) {
+            end = scheduleCalendar(end).apply {
+                add(Calendar.DAY_OF_MONTH, 1)
+            }.timeInMillis
+        }
+
+        return parsed.copy(
+            beginMillis = begin,
+            endMillis = end,
+            allDay = false
+        )
+    }
+
+    val single = scheduleSingleTimePattern.find(text)
+
+    if (single != null) {
+        val millis = scheduleMillisAtTime(
+            parsed.beginMillis,
+            single.groupValues[1]
+        )
+
+        return parsed.copy(
+            beginMillis = millis,
+            endMillis = millis,
+            allDay = false
+        )
+    }
+
+    return parsed
+}
+
+private fun resolveDeviceScheduleEnd(
+    beginMillis: Long,
+    endMillis: Long,
+    allDay: Boolean
+): Long {
+    if (!allDay) {
+        return endMillis
+    }
+
+    if (endMillis <= beginMillis) {
+        return scheduleEndOfDay(beginMillis)
+    }
+
+    val utc = Calendar.getInstance(
+        TimeZone.getTimeZone("UTC"),
+        Locale.KOREA
+    ).apply {
+        timeInMillis = endMillis
+    }
+
+    val utcMidnight =
+        utc.get(Calendar.HOUR_OF_DAY) == 0 &&
+        utc.get(Calendar.MINUTE) == 0 &&
+        utc.get(Calendar.SECOND) == 0 &&
+        utc.get(Calendar.MILLISECOND) == 0
+
+    if (utcMidnight) {
+        utc.timeInMillis = endMillis - 1L
+
+        val lastDay = scheduleDateAtYear(
+            reference = scheduleCalendar(endMillis),
+            year = utc.get(Calendar.YEAR),
+            month = utc.get(Calendar.MONTH) + 1,
+            day = utc.get(Calendar.DAY_OF_MONTH)
+        )
+
+        if (lastDay != null) {
+            return scheduleEndOfDay(lastDay)
+        }
+    }
+
+    // 이미 로컬 시각으로 변환된 종일 이벤트
+    return scheduleEndOfDay(endMillis - 1L)
+}
 
 // -------------------------------------------------------------
 // Strict dialog date parsing

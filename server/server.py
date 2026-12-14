@@ -12,6 +12,9 @@ import math
 import platform
 import subprocess
 import time
+import calendar as schedule_cal
+import datetime as schedule_dt
+import re
 
 from ctypes import wintypes
 from contextlib import nullcontext
@@ -1381,17 +1384,325 @@ def create_default_status():
     return update_timestamp(data)
 
 
+SCHEDULE_KST = schedule_dt.timezone(
+    schedule_dt.timedelta(hours=9)
+)
+
+
+def prune_past_schedule(data, now=None) -> int:
+    """이미 종료된 일정을 제거하고 제거 건수를 반환한다."""
+
+    if not isinstance(data, dict):
+        return 0
+
+    items = data.get("schedule")
+
+    if not isinstance(items, list) or not items:
+        return 0
+
+    if now is None:
+        now = schedule_dt.datetime.now(
+            SCHEDULE_KST
+        )
+
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=SCHEDULE_KST)
+
+    else:
+        now = now.astimezone(SCHEDULE_KST)
+
+    today = now.date()
+
+    clock = r"(?:[01]?\d|2[0-3]):[0-5]\d"
+
+    time_range_pattern = re.compile(
+        r"(?<!\d)(" + clock + r")"
+        r"\s*[~～–—-]\s*"
+        r"(" + clock + r")(?!\d)"
+    )
+
+    single_time_pattern = re.compile(
+        r"(?<!\d)(" + clock + r")(?!\d)"
+    )
+
+    def resolve_year(month, day):
+        candidates = []
+
+
+        for year in (
+            today.year - 1,
+            today.year,
+            today.year + 1
+        ):
+            try:
+                candidate = schedule_dt.date(
+                    year, month, day
+                )
+                candidates.append(candidate)
+            except ValueError:
+                continue
+
+
+        if not candidates:
+            raise ValueError("유효하지 않은 일정 날짜")
+
+
+        return min(
+            candidates,
+            key=lambda candidate: abs(
+                schedule_dt.datetime.combine(
+                    candidate,
+                    schedule_dt.time.min,
+                    tzinfo=SCHEDULE_KST
+                ) - now
+            )
+        )
+
+
+    def end_of_day(day):
+        return schedule_dt.datetime.combine(
+            day,
+            schedule_dt.time(
+                23, 59, 59, 999000
+            ),
+            tzinfo=SCHEDULE_KST
+        )
+
+    def at_clock(day, value):
+        hour, minute = map(
+            int,
+            value.split(":")
+        )
+
+        return schedule_dt.datetime.combine(
+            day,
+            schedule_dt.time(
+                hour,
+                minute
+            ),
+            tzinfo=SCHEDULE_KST
+        )
+
+    def effective_end(item):
+        raw_date = item.get("date")
+
+        if not isinstance(raw_date, str):
+            return None
+
+        # 12/14 월, 12/14 (월), 12/14 월요일
+        raw_date = re.sub(
+            r"\s*(?:"
+            r"\([월화수목금토일](?:요일)?\)"
+            r"|[월화수목금토일](?:요일)?"
+            r")\s*$",
+            "",
+            raw_date.strip()
+        ).strip()
+
+        # 날짜 범위: M/d~d, M/d~M/d
+        match = re.fullmatch(
+            r"(\d{1,2})/(\d{1,2})"
+            r"\s*[~～]\s*"
+            r"(?:(\d{1,2})/)?(\d{1,2})",
+            raw_date
+        )
+
+        if match:
+            start_month, start_day, \
+                end_month, end_day = match.groups()
+
+            start_month = int(start_month)
+            start_day = int(start_day)
+            end_month = int(end_month or start_month)
+            end_day = int(end_day)
+
+            start_date = resolve_year(
+                start_month,
+                start_day
+            )
+
+            end_year = start_date.year
+
+            if end_month < start_month:
+                end_year += 1
+
+            end_date = schedule_dt.date(
+                end_year, end_month, end_day
+            )
+
+            if end_date < start_date:
+                return None
+
+            return end_of_day(end_date)
+
+        # 연도가 없는 단일 날짜: M/d
+        match = re.fullmatch(
+            r"(\d{1,2})/(\d{1,2})",
+            raw_date
+        )
+
+        embedded_time = None
+
+        if match:
+            month, day = map(int, match.groups())
+            date_value = resolve_year(month, day)
+
+        else:
+            # YYYY-MM-DD, YYYY.MM.DD, YYYY/MM/DD
+            match = re.fullmatch(
+                r"(\d{4})([-./])"
+                r"(\d{1,2})\2(\d{1,2})",
+                raw_date
+            )
+
+            if match:
+                year, _, month, day = match.groups()
+
+                date_value = schedule_dt.date(
+                    int(year), int(month), int(day)
+                )
+
+            else:
+                formats = (
+                    "%Y-%m-%dT%H:%M:%S.%f%z",
+                    "%Y-%m-%dT%H:%M:%S%z",
+                    "%Y-%m-%dT%H:%M%z",
+                    "%Y-%m-%dT%H:%M:%S.%f",
+                    "%Y-%m-%dT%H:%M:%S",
+                    "%Y-%m-%dT%H:%M",
+                    "%Y-%m-%d %H:%M:%S",
+                    "%Y-%m-%d %H:%M",
+                    "%Y.%m.%d %H:%M:%S",
+                    "%Y.%m.%d %H:%M",
+                    "%Y/%m/%d %H:%M:%S",
+                    "%Y/%m/%d %H:%M"
+                )
+
+                for fmt in formats:
+                    try:
+                        embedded_time = (
+                            schedule_dt.datetime.strptime(
+                                raw_date, fmt
+                            )
+                        )
+                        break
+                    except ValueError:
+                        continue
+
+                if embedded_time is None:
+                    return None
+
+                if embedded_time.tzinfo is None:
+                    embedded_time = (
+                        embedded_time.replace(
+                            tzinfo=SCHEDULE_KST
+                        )
+                    )
+                else:
+                    embedded_time = (
+                        embedded_time.astimezone(
+                            SCHEDULE_KST
+                        )
+                    )
+
+                date_value = embedded_time.date()
+
+        # 제목과 부제를 합쳐 시각을 검색한다.
+        text = " ".join(
+            str(item.get(key) or "")
+            for key in ("title", "sub")
+        )
+
+        match = time_range_pattern.search(text)
+
+        # 우선순위 1: HH:MM~HH:MM
+        if match:
+            begin = at_clock(
+                date_value,
+                match.group(1)
+            )
+
+            end = at_clock(
+                date_value,
+                match.group(2)
+            )
+
+            if end < begin:
+                end += schedule_dt.timedelta(
+                    days=1
+                )
+
+            return end
+
+        # 우선순위 2: 단일 HH:MM
+        match = single_time_pattern.search(text)
+
+        if match:
+            return at_clock(
+                date_value, match.group(1)
+            )
+
+        # 우선순위 3: ISO 날짜에 포함된 시각
+        if embedded_time is not None:
+            return embedded_time
+
+        # 우선순위 4: 해당 날짜의 마지막 시각
+        return end_of_day(date_value)
+
+    kept_items = []
+
+    for item in items:
+        if not isinstance(item, dict):
+            kept_items.append(item)
+            continue
+
+        try:
+            end = effective_end(item)
+
+        except (
+            ValueError,
+            OverflowError,
+            TypeError
+        ):
+            # 파싱 실패 항목은 삭제하지 않는다.
+            end = None
+
+        if end is None or end >= now:
+            kept_items.append(item)
+
+    removed_count = (
+        len(items) - len(kept_items)
+    )
+
+    if removed_count > 0:
+        items[:] = kept_items
+
+        print(
+            f"[일정 정리] "
+            f"지난 일정 {removed_count}건 제거"
+        )
+
+    return removed_count
+
+
 def initialize_status_file():
-    """데이터 디렉터리와 초기 상태 파일을 준비한다."""
+    """
+    데이터 디렉터리와 초기 상태 파일을 준비한다.
+    이미 종료된 일정도 시작 시 정리한다.
+    """
 
     with FILE_LOCK:
+
         DATA_DIR.mkdir(
             parents=True,
             exist_ok=True
         )
 
         if not STATUS_FILE.exists():
+
             data = create_default_status()
+
+            prune_past_schedule(data)
 
             atomic_write_json(
                 STATUS_FILE,
@@ -1400,8 +1711,25 @@ def initialize_status_file():
 
             return True
 
-        # 기존 파일이 정상적인 JSON인지 시작 시 확인한다.
-        load_json_file(STATUS_FILE)
+        # 기존 파일의 JSON 검증 및 데이터 로드
+        data = load_json_file(
+            STATUS_FILE
+        )
+
+        # 이미 종료된 일정 정리
+        removed_count = prune_past_schedule(
+            data
+        )
+
+        # 제거된 항목이 있을 때만 파일 갱신
+        if removed_count > 0:
+
+            update_timestamp(data)
+
+            atomic_write_json(
+                STATUS_FILE,
+                data
+            )
 
         return False
 
@@ -1413,10 +1741,37 @@ def read_status():
         return load_json_file(STATUS_FILE)
 
 
+def read_status_for_response():
+    """
+    GET 응답용 상태 데이터를 반환한다.
+    지난 일정은 메모리에서만 제거하며,
+    실제 status.json 파일에는 저장하지 않는다.
+    """
+
+    data = read_status()
+
+    try:
+        prune_past_schedule(data)
+
+    except Exception as error:
+        print(
+            "[경고] GET 일정 정리 실패: "
+            f"{error}"
+        )
+
+    return data
+
+
 def replace_status(data):
-    """전체 관제탑 데이터를 교체하고 갱신된 상태를 반환한다."""
+    """
+    전체 관제탑 데이터를 교체하고
+    갱신된 상태를 반환한다.
+    """
 
     with FILE_LOCK:
+
+        prune_past_schedule(data)
+
         update_timestamp(data)
 
         atomic_write_json(
@@ -2429,7 +2784,7 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
             return
 
         try:
-            data = read_status()
+            data = read_status_for_response()
 
         except (
             OSError,
