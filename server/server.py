@@ -1005,17 +1005,18 @@ def cctv_snapshot(path):
     if snapshot_id is None:
         raise RemoteError(404, "snapshot_not_found")
 
-    root = BASE_DIR / "cctv"
     bridge_lock = getattr(REMOTE_BRIDGE, "_write_lock", None)
 
     try:
         with bridge_lock if bridge_lock is not None else nullcontext():
-            # 루트 자체의 링크 및 외부 경로를 가리키는 링크를 거부한다.
-            if root.resolve() != root:
-                raise RemoteError(404, "snapshot_not_found")
-
-            target = (root / (snapshot_id + ".jpg")).resolve()
-            target.relative_to(root)
+            # 루트 자체의 디렉터리 정션 및 심볼릭 링크는 허용한다.
+            root_resolved = (BASE_DIR / "cctv").resolve()
+            target = (
+                root_resolved / (snapshot_id + ".jpg")
+            ).resolve()
+            # 해석된 실제 루트 외부를 가리키는 경로는 거부한다.
+            # relative_to 실패 시 ValueError가 발생하여 404를 반환한다.
+            target.relative_to(root_resolved)
 
             if not target.is_file():
                 raise RemoteError(404, "snapshot_not_found")

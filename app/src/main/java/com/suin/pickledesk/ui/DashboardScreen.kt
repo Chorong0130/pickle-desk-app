@@ -75,6 +75,7 @@ import com.suin.pickledesk.data.setMoneyItem
 import com.suin.pickledesk.data.MoneyItem
 import org.json.JSONObject
 import com.suin.pickledesk.data.UpdateState
+import com.suin.pickledesk.data.WakeAlarmPlanner
 import com.suin.pickledesk.data.WakeAlarmScheduler
 import com.suin.pickledesk.data.WeatherRepository
 import com.suin.pickledesk.data.WeatherState
@@ -344,6 +345,26 @@ fun DashboardScreen(
     // ---------------------------------------------------------
     // 자동 기상 알람 상태
     // ---------------------------------------------------------
+
+    var wakeAlarmEnabled by remember {
+        mutableStateOf(
+            DeviceRole.isDocked &&
+                WakeAlarmScheduler.isEnabled(context)
+        )
+    }
+
+    var wakeAlarmState by remember {
+        mutableStateOf(
+            WakeAlarmScheduler.getState(context)
+        )
+    }
+
+    var exactAlarmAllowed by remember {
+        mutableStateOf(
+            DeviceRole.isDocked &&
+                WakeAlarmScheduler.canScheduleExactAlarms(context)
+        )
+    }
 
     val wakeAlarmScope =
         rememberCoroutineScope()
@@ -733,23 +754,57 @@ fun DashboardScreen(
 
 
     // ---------------------------------------------------------
-    // 로컬 기상 알람 비활성화
+    // 거치대 기상 알람 동기화
     //
-    // 서버 자동 알람 설정과 관계없이 이 기기의 예약은 취소한다.
+    // 거치대만 서버 자동 알람 설정에 따라 예약한다.
+    // 일반 기기는 로컬 알람을 비활성화한다.
     // ---------------------------------------------------------
 
     suspend fun refreshWakeAlarm() {
 
-        withContext(
-            Dispatchers.IO
-        ) {
+        if (DeviceRole.isDocked) {
 
-            WakeAlarmScheduler.setEnabled(
-                context,
-                false
-            )
+            val schedule = snapshot.data.schedule
+            val calendarSnapshot = calendar
+            val settings = snapshot.data.wakeAlarm
 
-            WakeAlarmScheduler.cancel(context)
+            wakeAlarmState = withContext(Dispatchers.IO) {
+
+                // Planner.sync는 로컬 활성화 여부도 확인한다.
+                // 서버 토글을 거치대의 로컬 설정에 먼저 반영한다.
+                if (WakeAlarmScheduler.isEnabled(context) != settings.enabled) {
+                    WakeAlarmScheduler.setEnabled(
+                        context,
+                        settings.enabled
+                    )
+                }
+
+                WakeAlarmPlanner.sync(
+                    context = context,
+                    prefs = prefs,
+                    calendar = calendarSnapshot,
+                    schedule = schedule,
+                    settings = settings
+                )
+            }
+
+            wakeAlarmEnabled =
+                WakeAlarmScheduler.isEnabled(context)
+
+            exactAlarmAllowed =
+                WakeAlarmScheduler.canScheduleExactAlarms(context)
+
+        } else {
+
+            wakeAlarmState = withContext(Dispatchers.IO) {
+
+                WakeAlarmScheduler.setEnabled(context, false)
+                WakeAlarmScheduler.cancel(context)
+                WakeAlarmScheduler.getState(context)
+            }
+
+            wakeAlarmEnabled = false
+            exactAlarmAllowed = false
         }
     }
 
@@ -939,10 +994,10 @@ fun DashboardScreen(
 
 
     // ---------------------------------------------------------
-    // 로컬 기상 알람 비활성 상태 유지
+    // 거치대 기상 알람 동기화
     //
-    // 캘린더 스냅샷이나 일정, 서버 알람 설정이 갱신되어도
-    // 이 기기에 알람을 다시 예약하지 않는다.
+    // 캘린더 스냅샷이나 일정, 서버 알람 설정이 갱신되면
+    // 거치대의 예약을 다시 맞추고 일반 기기의 예약은 취소한다.
     // ---------------------------------------------------------
 
     LaunchedEffect(
@@ -1569,7 +1624,7 @@ fun DashboardScreen(
     }
 
     // snapshot 변경이 Compose에 반영된 뒤
-    // 로컬 기상 알람이 꺼진 상태를 유지한다.
+    // 기기 역할에 따라 기상 알람 예약을 갱신한다.
     LaunchedEffect(wakeAlarmRefreshVersion) {
 
         if (wakeAlarmRefreshVersion > 0) {
@@ -1667,7 +1722,7 @@ fun DashboardScreen(
     }
 
     // ---------------------------------------------------------
-    // 화면이 다시 보일 때마다 로컬 알람 비활성 상태 유지
+    // 화면이 다시 보일 때마다 기기 역할에 따라 알람 예약을 갱신
     // ---------------------------------------------------------
 
     DisposableEffect(lifecycleOwner) {
