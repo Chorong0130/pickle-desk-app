@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -38,6 +39,7 @@ import com.suin.pickledesk.data.Prefs
 import com.suin.pickledesk.data.SpotifyAuthStatus
 import com.suin.pickledesk.data.SpotifyConnection
 import com.suin.pickledesk.data.StatusSnapshot
+import com.suin.pickledesk.data.UpdateState
 
 private fun isValidStatusUrl(
   value: String
@@ -66,7 +68,10 @@ fun SettingsDialog(
   onSpotifyDisconnect: () -> Unit,
   onSave: (String, String, String, String) -> Unit,
   onRefresh: () -> Unit,
-  onDismiss: () -> Unit
+  onDismiss: () -> Unit,
+  updateState: UpdateState,
+  onCheckUpdate: () -> Unit,
+  onUpdateAction: () -> Unit
 ) {
   val context = LocalContext.current
 
@@ -577,6 +582,49 @@ fun SettingsDialog(
           keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Text
           )
+        )
+
+        HorizontalDivider(color = DeskColors.Border)
+
+        Text(
+          text = stringResource(
+            R.string.update_section_title
+          ),
+          color = DeskColors.TextPrimary,
+          fontSize = 16.sp
+        )
+
+        Text(
+          text = stringResource(
+            R.string.update_current_version,
+            BuildConfig.VERSION_NAME
+          ),
+          color = DeskColors.TextSecondary,
+          fontSize = 13.sp
+        )
+
+        OutlinedButton(
+          onClick = onCheckUpdate,
+          enabled =
+            updateState !is UpdateState.Checking &&
+              updateState !is UpdateState.Downloading,
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Text(
+            text = stringResource(
+              if (updateState is UpdateState.Checking) {
+                R.string.update_checking
+              } else {
+                R.string.update_check
+              }
+            )
+          )
+        }
+
+        UpdateBanner(
+          state = updateState,
+          onAction = onUpdateAction,
+          showStatus = true
         )
       }
     },

@@ -76,6 +76,7 @@ import com.suin.pickledesk.data.MoneyItem
 import com.suin.pickledesk.data.WakeAlarmSettings
 import org.json.JSONObject
 import com.suin.pickledesk.data.WakeAlarmPlanner
+import com.suin.pickledesk.data.UpdateState
 import com.suin.pickledesk.data.WakeAlarmScheduler
 import com.suin.pickledesk.data.WeatherRepository
 import com.suin.pickledesk.data.WeatherState
@@ -228,7 +229,10 @@ fun DashboardScreen(
     hasCalendarPermission: Boolean,
     onRequestCalendarPermissions: () -> Unit,
     openMonitorRequest: Int = 0,
-    nightSleeping: Boolean = false
+    nightSleeping: Boolean = false,
+    updateState: UpdateState,
+    onCheckUpdate: () -> Unit,
+    onUpdateAction: () -> Unit
 ) {
 
     val context =
@@ -1950,6 +1954,11 @@ fun DashboardScreen(
 
                     DashboardTab.HOME -> {
 
+                        UpdateBanner(
+                            state = updateState,
+                            onAction = onUpdateAction
+                        )
+
                         HeroSection(
                             now = now,
 
@@ -2516,7 +2525,11 @@ fun DashboardScreen(
             onDismiss = {
 
                 settingsVisible = false
-            }
+            },
+
+            updateState = updateState,
+            onCheckUpdate = onCheckUpdate,
+            onUpdateAction = onUpdateAction
         )
     }
 }

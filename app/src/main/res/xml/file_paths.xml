@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 인앱 업데이트로 내려받은 APK 만 공유한다. -->
+    <cache-path
+        name="update_apks"
+        path="update/" />
+
+</paths>

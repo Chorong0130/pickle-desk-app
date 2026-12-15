@@ -10,12 +10,17 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.suin.pickledesk.data.AppUpdater
 import com.suin.pickledesk.data.CctvRepository
 import com.suin.pickledesk.data.CalendarRepository
 import com.suin.pickledesk.data.CustomItemsRepository
@@ -66,6 +71,42 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var insetsController:
         WindowInsetsControllerCompat
+
+
+    // ---------------------------------------------------------
+    // 기기 판별
+    //
+    // 거치대(토스 프론트)만 풀스크린으로 쓴다. 일반 폰에서는 시스템
+    // 내비게이션바를 그대로 두어 뒤로가기·홈 제스처를 가리지 않는다.
+    //
+    // 토스 프론트 실측값: BRAND=Phh, MODEL=Phh-Treble vanilla,
+    // PRODUCT=lineage_arm64_bvS (MANUFACTURER 는 unknown 으로 나온다).
+    // ---------------------------------------------------------
+
+    private val isDockedDevice: Boolean by lazy {
+        val brand = Build.BRAND.orEmpty()
+        val model = Build.MODEL.orEmpty()
+        val product = Build.PRODUCT.orEmpty()
+
+        val trebleGsi =
+            brand.equals("Phh", ignoreCase = true) ||
+                model.startsWith(
+                    "Phh-Treble",
+                    ignoreCase = true
+                ) ||
+                model.startsWith(
+                    "Phh_Treble",
+                    ignoreCase = true
+                )
+
+        val dockProduct =
+            product.equals(
+                "lineage_arm64_bvS",
+                ignoreCase = true
+            )
+
+        trebleGsi || dockProduct
+    }
 
 
     // ---------------------------------------------------------
@@ -199,7 +240,7 @@ class MainActivity : ComponentActivity() {
 
         WindowCompat.setDecorFitsSystemWindows(
             window,
-            false
+            !isDockedDevice
         )
 
 
@@ -341,6 +382,23 @@ class MainActivity : ComponentActivity() {
         if (intent?.getStringExtra("openTab") == "MONITOR") openMonitorRequest++
         setContent {
 
+            val updateScope = rememberCoroutineScope()
+
+            val appUpdater = remember(prefs, updateScope) {
+                AppUpdater(
+                    context = applicationContext,
+                    prefs = prefs,
+                    scope = updateScope
+                )
+            }
+
+            val updateState by
+                appUpdater.state.collectAsStateWithLifecycle()
+
+            LaunchedEffect(appUpdater) {
+                appUpdater.check(manual = false)
+            }
+
             PickleDeskTheme {
 
                 com.suin.pickledesk.ui.NightModeHost(this@MainActivity, prefs) { nightSleeping ->
@@ -392,7 +450,16 @@ class MainActivity : ComponentActivity() {
 
                     onRequestCalendarPermissions = { requestCalendarPermissions() },
                     openMonitorRequest = openMonitorRequest,
-                    nightSleeping = nightSleeping
+                    nightSleeping = nightSleeping,
+                    updateState = updateState,
+                    onCheckUpdate = {
+                        appUpdater.check(manual = true)
+                    },
+                    onUpdateAction = {
+                        appUpdater.downloadOrInstall(
+                            activity = this@MainActivity
+                        )
+                    }
                 )
                 }
             }
@@ -607,13 +674,27 @@ class MainActivity : ComponentActivity() {
                 )
         }
 
-        insetsController.systemBarsBehavior =
-            WindowInsetsControllerCompat
-                .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (isDockedDevice) {
 
-        insetsController.hide(
-            WindowInsetsCompat.Type.systemBars()
-        )
+            insetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat
+                    .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+
+            insetsController.hide(
+                WindowInsetsCompat.Type.systemBars()
+            )
+
+        } else {
+
+            // 일반 폰: 숨기지 않고 상태바·내비게이션바를 그대로 보여 준다.
+            insetsController.systemBarsBehavior =
+                WindowInsetsControllerCompat
+                    .BEHAVIOR_DEFAULT
+
+            insetsController.show(
+                WindowInsetsCompat.Type.systemBars()
+            )
+        }
     }
 
 

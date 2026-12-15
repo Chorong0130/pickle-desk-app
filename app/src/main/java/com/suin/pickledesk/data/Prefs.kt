@@ -512,4 +512,34 @@ class Prefs(context: Context) {
         )
         .apply()
     }
+
+  // ---------------------------------------------------------
+  // App updater
+  // ---------------------------------------------------------
+
+  /** 마지막으로 GitHub Releases 를 확인한 시각(ms). */
+  var updateLastCheckedAt: Long
+    get() = settings.getLong(
+      "update_last_checked_at",
+      0L
+    )
+
+    set(value) {
+      settings.edit()
+        .putLong("update_last_checked_at", value)
+        .apply()
+    }
+
+  /** 마지막 업데이트 조회 결과 JSON(버전·주소·크기). */
+  var updateReleaseJson: String?
+    get() = settings.getString(
+      "update_release_json",
+      null
+    )
+
+    set(value) {
+      settings.edit()
+        .putString("update_release_json", value)
+        .apply()
+    }
 }

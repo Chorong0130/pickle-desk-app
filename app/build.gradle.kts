@@ -137,8 +137,8 @@ android {
         minSdk = 24
         targetSdk = 34
 
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         // --- 홈서버 / 터널 / 알림 ---------------------------------------
         // 비어 있으면 앱은 설정 화면에서 입력한 주소만 사용한다.
@@ -219,8 +219,17 @@ android {
     }
 
     buildTypes {
+        // 배포용 debug 빌드.
+        //
+        // 서명은 기본 debug keystore 그대로 쓴다. 서명이 바뀌면 adb install -r
+        // 덮어쓰기가 거부되어 기기에 저장된 설정(서버 주소·알람)이 날아간다.
+        // 대신 android:debuggable 만 꺼서 "디버그 가능 앱" 호환성 경고를 없앤다.
         debug {
+            isDebuggable = false
+            isJniDebuggable = false
             isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
         }
 
         release {
@@ -254,6 +263,12 @@ android {
     }
 
     packaging {
+        // .so 를 APK 안에서 압축하지 않고 16KB 경계에 맞춰 둔다.
+        // Android 15+ 16KB 페이지 크기 기기에서 그대로 매핑된다.
+        jniLibs {
+            useLegacyPackaging = false
+        }
+
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -279,7 +294,12 @@ dependencies {
     )
 
     // CameraX
-    implementation("androidx.camera:camera-core:1.3.4")
-    implementation("androidx.camera:camera-camera2:1.3.4")
-    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    // 1.3.x 의 libimage_processing_util_jni.so 는 ELF LOAD 세그먼트가
+    // 4KB(0x1000) 정렬이라 16KB 페이지 크기 기기에서 호환성 경고가 뜬다.
+    // 1.4.x 부터 16KB(0x4000) 정렬로 배포된다.
+    val cameraXVersion = "1.4.2"
+
+    implementation("androidx.camera:camera-core:$cameraXVersion")
+    implementation("androidx.camera:camera-camera2:$cameraXVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
 }
