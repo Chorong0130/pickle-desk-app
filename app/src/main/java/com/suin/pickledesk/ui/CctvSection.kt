@@ -4,7 +4,18 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import com.suin.pickledesk.BuildConfig
+import android.graphics.Bitmap
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.key
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import com.suin.pickledesk.data.DeviceRole
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.runtime.DisposableEffect
@@ -56,7 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.suin.pickledesk.data.CctvDevice
-import com.suin.pickledesk.data.CctvEvent
+import com.suin.pickledesk.data.CctvServerEvent
 import com.suin.pickledesk.data.CctvState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -81,7 +92,8 @@ fun CctvSection(
     onRefreshDevices: () -> Unit,
     onRequestCameraPermission: () -> Unit,
     onRequestBluetoothPermission: () -> Unit,
-    repository: CctvRepository? = null
+    repository: CctvRepository? = null,
+    localCaptureEnabled: Boolean = DeviceRole.isDocked
 ) {
 
     var showDeviceDialog by remember {
@@ -94,7 +106,12 @@ fun CctvSection(
         mutableStateOf(false)
     }
 
+    val canCapture = localCaptureEnabled && DeviceRole.isDocked
+    var selectedSnapshot by remember { mutableStateOf<CctvServerEvent?>(null) }
     var showLive by remember { mutableStateOf(false) }
+    val desk = state.deskState
+    val thumbnails = remember(repository) { mutableMapOf<String, Bitmap>() }
+
     if (showLive && repository != null) {
         CctvLiveDialog(repository, state, onClose = { showLive = false })
     }
@@ -105,6 +122,7 @@ fun CctvSection(
 
             CctvStatusBadge(
                 text = when {
+                    !canCapture -> if (desk == null) "상태 확인 중" else if (desk.monitoring) "거치대 감시 중" else "거치대 감시 중지"
 
                     !state.monitoring &&
                         state.liveActive &&
@@ -125,6 +143,7 @@ fun CctvSection(
                 },
 
                 color = when {
+                    !canCapture -> if (desk?.monitoring == true && desk.cameraRunning) DeskColors.Green else DeskColors.TextSecondary
 
                     !state.monitoring &&
                         state.liveActive &&
@@ -147,14 +166,17 @@ fun CctvSection(
         }
     ) {
 
-        Text(
-            text = "기준 블루투스 기기의 연결 상태를 " +
-                "확인하여 부재중 감시를 자동으로 실행합니다.",
-
-            color = DeskColors.TextSecondary,
-            fontSize = 13.sp,
-            lineHeight = 19.sp
-        )
+        if (canCapture) {
+            Text(
+                text = "기준 블루투스 기기의 연결 상태를 " +
+                    "확인하여 부재중 감시를 자동으로 실행합니다.",
+                color = DeskColors.TextSecondary,
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+        } else {
+            DeskCctvStatusCard(state)
+        }
 
         // -----------------------------------------------------
         // Permissions
@@ -164,7 +186,7 @@ fun CctvSection(
             OutlinedButton(onClick = { showLive = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("실시간 라이브 보기")
             }
-            if (state.liveActive) {
+            if (canCapture && state.liveActive) {
                 Text(
                     text = when {
                         !state.cameraRunning -> "라이브 요청 수신 · 준비 중"
@@ -179,7 +201,8 @@ fun CctvSection(
                 )
             }
         }
-        CctvNtfyCard()
+        CctvNtfyCard(state.ntfyTopic)
+        if (canCapture) {
         if (!state.cameraPermissionGranted) {
 
             CctvPermissionItem(
@@ -686,6 +709,8 @@ fun CctvSection(
             )
         }
 
+        }
+
         // -----------------------------------------------------
         // Recent events
         // -----------------------------------------------------
@@ -712,12 +737,12 @@ fun CctvSection(
             )
 
             Text(
-                text = "${state.events.size} / 20",
+                text = "${state.serverEvents.size} / 20",
                 color = DeskColors.TextSecondary,
                 fontSize = 12.sp
             )
 
-            if (state.events.size > 3) {
+            if (state.serverEvents.size > 3) {
 
                 TextButton(
                     onClick = {
@@ -736,10 +761,10 @@ fun CctvSection(
             }
         }
 
-        if (state.events.isEmpty()) {
+        if (state.serverEvents.isEmpty()) {
 
             Text(
-                text = "아직 감지된 움직임이 없습니다.",
+                text = if (state.serverEventsLoadedAt == 0L) "서버 감지 로그를 불러오는 중…" else "아직 감지된 움직임이 없습니다.",
 
                 color = DeskColors.TextSecondary,
                 fontSize = 13.sp,
@@ -756,9 +781,13 @@ fun CctvSection(
                     Arrangement.spacedBy(8.dp)
             ) {
 
-                state.events.take(3).forEach { event ->
+                state.serverEvents.take(3).forEach { event ->
 
-                    CctvEventItem(event)
+                    key(event.id, event.imageUrl) {
+                        CctvEventItem(event, repository, thumbnails) {
+                            selectedSnapshot = event
+                        }
+                    }
                 }
             }
         }
@@ -767,6 +796,7 @@ fun CctvSection(
         // Privacy and lifecycle information
         // -----------------------------------------------------
 
+        if (canCapture) {
         Text(
             text = "움직임 감지 시 사진과 로그를 홈서버에 " +
                 "저장합니다. 앱 자체의 경고음이나 알림은 " +
@@ -797,6 +827,7 @@ fun CctvSection(
             fontSize = 11.sp,
             lineHeight = 17.sp
         )
+        }
     }
 
     if (showEventLogDialog) {
@@ -846,7 +877,7 @@ fun CctvSection(
                         )
 
                         Text(
-                            text = "${state.events.size} / 20",
+                            text = "${state.serverEvents.size} / 20",
 
                             color = DeskColors.TextSecondary,
                             fontSize = 13.sp
@@ -889,11 +920,11 @@ fun CctvSection(
                             Arrangement.spacedBy(8.dp)
                     ) {
 
-                        if (state.events.isEmpty()) {
+                        if (state.serverEvents.isEmpty()) {
 
                             Text(
                                 text =
-                                    "아직 감지된 움직임이 없습니다.",
+                                    if (state.serverEventsLoadedAt == 0L) "서버 감지 로그를 불러오는 중…" else "아직 감지된 움직임이 없습니다.",
 
                                 color =
                                     DeskColors.TextSecondary,
@@ -907,9 +938,13 @@ fun CctvSection(
 
                         } else {
 
-                            state.events.forEach { event ->
+                            state.serverEvents.forEach { event ->
 
-                                CctvEventItem(event)
+                                key(event.id, event.imageUrl) {
+                                    CctvEventItem(event, repository, thumbnails) {
+                                        selectedSnapshot = event
+                                    }
+                                }
                             }
                         }
                     }
@@ -918,7 +953,13 @@ fun CctvSection(
         }
     }
 
-    if (showDeviceDialog) {
+    selectedSnapshot?.let { event ->
+        if (repository != null) {
+            CctvSnapshotDialog(repository, event) { selectedSnapshot = null }
+        }
+    }
+
+    if (canCapture && showDeviceDialog) {
 
         CctvDeviceDialog(
             devices = devices,
@@ -948,15 +989,13 @@ fun CctvSection(
 /**
  * 서버에서 발송하는 CCTV 감지 알림의 구독을 안내한다.
  *
- * 토픽은 local.properties에서 빌드 시 주입되며,
+ * 토픽은 인증된 서버 응답에서 전달받으며,
  * 관제탑 앱은 별도의 알림 수신 서비스를 실행하지 않는다.
  */
 @Composable
-private fun CctvNtfyCard() {
+private fun CctvNtfyCard(topic: String) {
 
     val context = LocalContext.current
-
-    val topic = remember { BuildConfig.CCTV_NTFY_TOPIC.trim() }
 
     Column(
         modifier = Modifier
@@ -1042,7 +1081,7 @@ private fun CctvNtfyCard() {
         } else {
 
             Text(
-                text = "local.properties 의 CCTV_NTFY_TOPIC 을 설정하세요",
+                text = "서버에서 토픽을 불러오는 중",
                 color = DeskColors.Yellow,
                 fontSize = 12.sp,
                 lineHeight = 18.sp
@@ -1258,84 +1297,73 @@ private fun CctvDeviceDialog(
 // -------------------------------------------------------------
 
 @Composable
-private fun CctvEventItem(event: CctvEvent) {
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                color = DeskColors.SurfaceVariant,
-                shape = RoundedCornerShape(8.dp)
-            )
-            .padding(10.dp),
-
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-
-            Text(
-                text = formatCctvTime(event.timestamp),
-
-                modifier = Modifier.weight(1f),
-
-                color = DeskColors.TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-
-            CctvStatusBadge(
-                text = when {
-
-                    event.uploaded -> "서버 저장 완료"
-
-                    event.uploadError != null -> "처리 실패"
-
-                    else -> "처리 중"
-                },
-
-                color = when {
-
-                    event.uploaded -> DeskColors.Green
-
-                    event.uploadError != null ->
-                        DeskColors.Red
-
-                    else -> DeskColors.Blue
-                }
-            )
+private fun CctvEventItem(
+    event: CctvServerEvent,
+    repository: CctvRepository?,
+    thumbnails: MutableMap<String, Bitmap>,
+    onClick: () -> Unit
+) {
+    val cacheKey = event.id + ":" + event.imageUrl
+    var thumbnail by remember(cacheKey, repository) { mutableStateOf(thumbnails[cacheKey]) }
+    LaunchedEffect(cacheKey, repository) {
+        if (thumbnail == null && event.imageUrl.isNotBlank()) {
+            val original = repository?.loadSnapshot(event)
+            if (original != null) {
+                val scale = minOf(1f, 160f / maxOf(original.width, original.height))
+                val small = Bitmap.createScaledBitmap(original,
+                    (original.width * scale).toInt().coerceAtLeast(1),
+                    (original.height * scale).toInt().coerceAtLeast(1), true)
+                if (small !== original) original.recycle()
+                if (thumbnails.size >= 20) thumbnails.keys.firstOrNull()?.let { thumbnails.remove(it) }
+                thumbnails[cacheKey] = small
+                thumbnail = small
+            }
         }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .background(DeskColors.SurfaceVariant, RoundedCornerShape(8.dp))
+            .clickable(enabled = repository != null, onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        thumbnail?.let {
+            Image(it.asImageBitmap(), "감지 사진", Modifier.size(72.dp), contentScale = ContentScale.Crop)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(formatCctvTime(event.timestamp), color = DeskColors.TextPrimary,
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(event.note, color = DeskColors.TextSecondary, fontSize = 12.sp)
+            Text("감지 강도 " + String.format(Locale.KOREA, "%.1f%%", event.score * 100f),
+                color = DeskColors.Yellow, fontSize = 12.sp)
+        }
+        CctvStatusBadge("서버 저장 완료", DeskColors.Green)
+    }
+}
 
-        Text(
-            text = event.note,
-            color = DeskColors.TextSecondary,
-            fontSize = 12.sp
-        )
-
-        val score = String.format(
-            Locale.KOREA,
-            "%.1f%%",
-            event.score * 100f
-        )
-
-        Text(
-            text = "감지 강도 $score",
-            color = DeskColors.Yellow,
-            fontSize = 12.sp
-        )
-
-        event.uploadError?.let {
-
-            Text(
-                text = it,
-                color = DeskColors.Red,
-                fontSize = 11.sp,
-                lineHeight = 16.sp
-            )
+@Composable
+private fun DeskCctvStatusCard(state: CctvState) {
+    val desk = state.deskState
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) { now = System.currentTimeMillis(); delay(1000L) }
+    }
+    Column(
+        Modifier.fillMaxWidth().background(DeskColors.SurfaceVariant, RoundedCornerShape(10.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text("토스 프론트(거치대)", color = DeskColors.TextPrimary, fontWeight = FontWeight.Bold)
+        if (desk == null) {
+            Text("거치대 상태를 불러오는 중", color = DeskColors.TextSecondary)
+        } else {
+            if (now - desk.receivedAt > 90_000L) {
+                Text("상태 갱신 지연 · 마지막 수신 기준", color = DeskColors.Yellow)
+            }
+            Text(if (desk.monitoring) "감시 중" else "감시 중지", color = if (desk.monitoring) DeskColors.Green else DeskColors.TextSecondary)
+            Text(if (desk.cameraRunning) "카메라 작동 중" else "카메라 중지", color = DeskColors.TextPrimary)
+            Text("마지막 갱신: ${formatCctvTime(desk.receivedAt)}", color = DeskColors.TextSecondary)
+            Text("기준 기기: ${desk.targetDeviceName.ifBlank { "미설정" }}", color = DeskColors.TextSecondary)
         }
     }
 }
@@ -1506,21 +1534,93 @@ private fun CctvLiveDialog(repository: CctvRepository, state: CctvState, onClose
         }
     }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000L) } }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color.Black).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("● LIVE · 실시간", color = Color.Red, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text(deskClock(now, "HH:mm:ss"), color = Color.White)
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            val frame = displayed
+            if (frame != null) {
+                CctvZoomImage(frame, "실시간 CCTV", Modifier.fillMaxSize())
+            } else {
+                Text(state.liveError ?: "실시간 영상 연결 중…", color = Color.White,
+                    modifier = Modifier.align(Alignment.Center))
+            }
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.65f)).statusBarsPadding().padding(horizontal = 12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("● LIVE · 실시간", color = Color.Red, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(deskClock(now, "HH:mm:ss"), color = Color.White)
+                    TextButton(onClick = onClose) { Text("닫기", color = Color.White) }
+                }
+                Text(if (state.lastLiveFrameAt > 0) "마지막 프레임 ${deskClock(state.lastLiveFrameAt, "HH:mm:ss")}" else "마지막 프레임 —", color = Color.LightGray)
+                state.liveError?.let { Text(it, color = Color.Red) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CctvSnapshotDialog(
+    repository: CctvRepository,
+    event: CctvServerEvent,
+    onClose: () -> Unit
+) {
+    var bitmap by remember(event.id, event.imageUrl) { mutableStateOf<Bitmap?>(null) }
+    var loading by remember(event.id, event.imageUrl) { mutableStateOf(true) }
+    LaunchedEffect(repository, event.id, event.imageUrl) {
+        loading = true
+        bitmap = repository.loadSnapshot(event)
+        loading = false
+    }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            val image = bitmap
+            when {
+                loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+                image != null -> CctvZoomImage(image, "감지 스냅샷", Modifier.fillMaxSize())
+                else -> Text("사진을 불러오지 못했습니다.", color = Color.White, modifier = Modifier.align(Alignment.Center))
+            }
+            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .background(Color.Black.copy(alpha = 0.65f)).statusBarsPadding().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(formatCctvTime(event.timestamp), color = Color.White, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text("닫기", color = Color.White) }
             }
-            Text(if (state.lastLiveFrameAt > 0) "마지막 프레임 ${deskClock(state.lastLiveFrameAt, "HH:mm:ss")}" else "마지막 프레임 —", color = Color.LightGray)
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val frame = displayed
-                if (frame != null) Image(frame.asImageBitmap(), contentDescription = "실시간 CCTV", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.Fit)
-                else Text("실시간 영상 연결 중…", color = Color.White)
-            }
-            state.liveError?.let { Text(it, color = Color.Red) }
-            OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("닫기", color = Color.White) }
         }
+    }
+}
+
+@Composable
+private fun CctvZoomImage(bitmap: Bitmap, description: String, modifier: Modifier = Modifier) {
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    fun clamp(value: Offset, zoom: Float, width: Int, height: Int): Offset {
+        val x = width * (zoom - 1f) / 2f
+        val y = height * (zoom - 1f) / 2f
+        return Offset(value.x.coerceIn(-x, x), value.y.coerceIn(-y, y))
+    }
+    Box(modifier.clipToBounds()
+        .pointerInput(Unit) {
+            detectTransformGestures { centroid, pan, zoom, _ ->
+                val previous = scale
+                val next = (previous * zoom).coerceIn(1f, 5f)
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val ratio = next / previous
+                offset = clamp((offset + center - centroid) * ratio + centroid - center + pan,
+                    next, size.width, size.height)
+                scale = next
+            }
+        }
+        .pointerInput(Unit) {
+            detectTapGestures(onDoubleTap = { tap ->
+                val next = if (scale > 1f) 1f else 2.5f
+                val center = Offset(size.width / 2f, size.height / 2f)
+                offset = if (next == 1f) Offset.Zero else clamp((center - tap) * (next - 1f), next, size.width, size.height)
+                scale = next
+            })
+        }) {
+        Image(bitmap.asImageBitmap(), contentDescription = description,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = scale; scaleY = scale
+                translationX = offset.x; translationY = offset.y
+            }, contentScale = ContentScale.Fit)
     }
 }

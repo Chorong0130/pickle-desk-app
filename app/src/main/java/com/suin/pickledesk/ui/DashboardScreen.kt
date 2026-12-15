@@ -2,8 +2,6 @@ package com.suin.pickledesk.ui
 
 
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
@@ -49,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.suin.pickledesk.BuildConfig
 import com.suin.pickledesk.R
 import com.suin.pickledesk.data.CalendarRepository
 import com.suin.pickledesk.data.CalendarSnapshot
@@ -56,6 +55,7 @@ import com.suin.pickledesk.data.CctvDevice
 import com.suin.pickledesk.data.CctvRepository
 import com.suin.pickledesk.data.CustomItemsRepository
 import com.suin.pickledesk.data.DDayItem
+import com.suin.pickledesk.data.DeviceRole
 import com.suin.pickledesk.data.NowPlaying
 import com.suin.pickledesk.data.NowPlayingSource
 import com.suin.pickledesk.data.PlaybackControl
@@ -73,9 +73,7 @@ import com.suin.pickledesk.data.removeScheduleItem
 import com.suin.pickledesk.data.setWakeAlarm
 import com.suin.pickledesk.data.setMoneyItem
 import com.suin.pickledesk.data.MoneyItem
-import com.suin.pickledesk.data.WakeAlarmSettings
 import org.json.JSONObject
-import com.suin.pickledesk.data.WakeAlarmPlanner
 import com.suin.pickledesk.data.UpdateState
 import com.suin.pickledesk.data.WakeAlarmScheduler
 import com.suin.pickledesk.data.WeatherRepository
@@ -347,28 +345,6 @@ fun DashboardScreen(
     // 자동 기상 알람 상태
     // ---------------------------------------------------------
 
-    var wakeAlarmEnabled by remember {
-
-        mutableStateOf(
-            WakeAlarmScheduler.isEnabled(context)
-        )
-    }
-
-    var wakeAlarmState by remember {
-
-        mutableStateOf(
-            WakeAlarmScheduler.getState(context)
-        )
-    }
-
-    var exactAlarmAllowed by remember {
-
-        mutableStateOf(
-            WakeAlarmScheduler
-                .canScheduleExactAlarms(context)
-        )
-    }
-
     val wakeAlarmScope =
         rememberCoroutineScope()
 
@@ -531,13 +507,6 @@ fun DashboardScreen(
     var wakeSettingsVisible by remember {
 
         mutableStateOf(false)
-    }
-
-    var localWakeEnabled by remember {
-
-        mutableStateOf(
-            WakeAlarmScheduler.isEnabled(context)
-        )
     }
 
     var editingMoneyIndex by remember {
@@ -764,44 +733,24 @@ fun DashboardScreen(
 
 
     // ---------------------------------------------------------
-    // 자동 기상 알람 재계산
+    // 로컬 기상 알람 비활성화
     //
-    // 일정과 이동 브리핑이 바뀔 때마다 가장 가까운
-    // 출발 시각 - 60분(30분 단위 내림)을 다시 잡는다.
+    // 서버 자동 알람 설정과 관계없이 이 기기의 예약은 취소한다.
     // ---------------------------------------------------------
 
     suspend fun refreshWakeAlarm() {
 
-        val schedule =
-            snapshot.data.schedule
-
-        val calendarSnapshot =
-            calendar
-
-        val next = withContext(
+        withContext(
             Dispatchers.IO
         ) {
 
-            WakeAlarmPlanner.sync(
-                context = context,
-                prefs = prefs,
-                calendar = calendarSnapshot,
-                schedule = schedule,
-                settings = snapshot.data.wakeAlarm
+            WakeAlarmScheduler.setEnabled(
+                context,
+                false
             )
+
+            WakeAlarmScheduler.cancel(context)
         }
-
-        wakeAlarmState = next
-
-        wakeAlarmEnabled =
-            WakeAlarmScheduler.isEnabled(context)
-
-        localWakeEnabled =
-            wakeAlarmEnabled
-
-        exactAlarmAllowed =
-            WakeAlarmScheduler
-                .canScheduleExactAlarms(context)
     }
 
 
@@ -990,16 +939,16 @@ fun DashboardScreen(
 
 
     // ---------------------------------------------------------
-    // 자동 기상 알람 동기화
+    // 로컬 기상 알람 비활성 상태 유지
     //
-    // 캘린더 스냅샷이나 일정이 갱신될 때마다
-    // 다음 기상 알람을 다시 맞춘다.
+    // 캘린더 스냅샷이나 일정, 서버 알람 설정이 갱신되어도
+    // 이 기기에 알람을 다시 예약하지 않는다.
     // ---------------------------------------------------------
 
     LaunchedEffect(
         calendar,
         data.schedule,
-        wakeAlarmEnabled
+        data.wakeAlarm
     ) {
 
         refreshWakeAlarm()
@@ -1267,76 +1216,6 @@ fun DashboardScreen(
 
             url = "https://open.spotify.com/"
         )
-    }
-
-
-    // ---------------------------------------------------------
-    // 자동 기상 알람: 정확한 알람 권한 설정 열기
-    // ---------------------------------------------------------
-
-    val onOpenExactAlarmSettings: () -> Unit = {
-
-        val opened = if (
-            Build.VERSION.SDK_INT >=
-            Build.VERSION_CODES.S
-        ) {
-
-            try {
-
-                context.startActivity(
-                    Intent(
-                        Settings
-                            .ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-
-                        Uri.fromParts(
-                            "package",
-                            context.packageName,
-                            null
-                        )
-                    ).addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK
-                    )
-                )
-
-                true
-
-            } catch (e: Exception) {
-
-                Log.w(
-                    TAG,
-                    "No exact alarm settings",
-                    e
-                )
-
-                false
-            }
-
-        } else {
-
-            true
-        }
-
-        if (!opened) {
-
-            try {
-
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_SETTINGS
-                    ).addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK
-                    )
-                )
-
-            } catch (e: Exception) {
-
-                Log.w(
-                    TAG,
-                    "No settings screen",
-                    e
-                )
-            }
-        }
     }
 
 
@@ -1690,7 +1569,7 @@ fun DashboardScreen(
     }
 
     // snapshot 변경이 Compose에 반영된 뒤
-    // 새로운 일정 데이터로 알람을 다시 맞춘다.
+    // 로컬 기상 알람이 꺼진 상태를 유지한다.
     LaunchedEffect(wakeAlarmRefreshVersion) {
 
         if (wakeAlarmRefreshVersion > 0) {
@@ -1721,6 +1600,8 @@ fun DashboardScreen(
         serverEnabled: Boolean,
         prepMinutes: Int
     ) {
+
+        require(!deviceEnabled)
 
         if (savingStatus) {
             return
@@ -1756,13 +1637,6 @@ fun DashboardScreen(
                                     System.currentTimeMillis()
                             )
 
-                            WakeAlarmScheduler.setEnabled(
-                                context,
-                                deviceEnabled
-                            )
-
-                            localWakeEnabled = deviceEnabled
-
                             statusSaveMessage =
                                 "기상 알람 설정을 저장했어요"
 
@@ -1793,7 +1667,7 @@ fun DashboardScreen(
     }
 
     // ---------------------------------------------------------
-    // 화면이 다시 보일 때마다 정확한 알람 권한과 예약을 다시 확인
+    // 화면이 다시 보일 때마다 로컬 알람 비활성 상태 유지
     // ---------------------------------------------------------
 
     DisposableEffect(lifecycleOwner) {
@@ -2018,6 +1892,8 @@ fun DashboardScreen(
                             remoteItems =
                                 data.schedule,
 
+                            deviceScheduleItems = data.deviceSchedule,
+
                             calendar =
                                 calendar,
 
@@ -2089,48 +1965,14 @@ fun DashboardScreen(
                         // -------------------------------------
 
                         WakeAlarmCard(
-                            state = wakeAlarmState,
-
-                            localEnabled = localWakeEnabled,
-
                             settings = data.wakeAlarm,
 
-                            exactAlarmAllowed =
-                                exactAlarmAllowed,
-
                             saving = savingStatus,
-
-                            onLocalEnabledChange = { enabled ->
-
-                                WakeAlarmScheduler.setEnabled(
-                                    context,
-                                    enabled
-                                )
-
-                                localWakeEnabled = enabled
-                                wakeAlarmEnabled = enabled
-
-                                wakeAlarmState =
-                                    WakeAlarmScheduler
-                                        .getState(context)
-
-                                if (!enabled) {
-
-                                    WakeAlarmScheduler
-                                        .cancel(context)
-                                }
-
-                                wakeAlarmScope.launch {
-
-                                    refreshWakeAlarm()
-                                }
-                            },
 
                             onServerEnabledChange = { enabled ->
 
                                 saveWakeAlarmSettings(
-                                    deviceEnabled =
-                                        localWakeEnabled,
+                                    deviceEnabled = false,
                                     serverEnabled = enabled,
                                     prepMinutes =
                                         data.wakeAlarm.prepMinutes
@@ -2234,6 +2076,8 @@ fun DashboardScreen(
 
                         CctvSection(
                             state = cctvState,
+
+                            localCaptureEnabled = DeviceRole.isDocked,
 
                             devices = cctvDevices,
 
@@ -2387,8 +2231,6 @@ fun DashboardScreen(
     if (wakeSettingsVisible) {
 
         WakeAlarmSettingsDialog(
-            localEnabled = localWakeEnabled,
-
             settings = data.wakeAlarm,
 
             onDismiss = {
@@ -2396,10 +2238,10 @@ fun DashboardScreen(
                 wakeSettingsVisible = false
             },
 
-            onSave = { deviceEnabled, serverEnabled, prepMinutes ->
+            onSave = { serverEnabled, prepMinutes ->
 
                 saveWakeAlarmSettings(
-                    deviceEnabled = deviceEnabled,
+                    deviceEnabled = false,
                     serverEnabled = serverEnabled,
                     prepMinutes = prepMinutes
                 )
@@ -2779,9 +2621,7 @@ private fun DashboardFooter() {
     ) {
 
         Text(
-            text = stringResource(
-                R.string.footer_name
-            ),
+            text = "PICKLE DESK · v" + BuildConfig.VERSION_NAME,
 
             color =
                 DeskColors.TextSecondary,

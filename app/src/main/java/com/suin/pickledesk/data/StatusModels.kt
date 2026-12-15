@@ -70,6 +70,16 @@ data class TransitStatusSettings(
     val favoritesJson: String = ""
 )
 
+data class DeviceScheduleItem(
+    val key: String,
+    val title: String,
+    val begin: String,
+    val end: String,
+    val allDay: Boolean,
+    val calendarName: String,
+    val notes: String
+)
+
 data class StatusData(
     val updatedLabel: String = "",
     val updatedAt: String = "",
@@ -84,7 +94,8 @@ data class StatusData(
     val wakeAlarm: WakeAlarmSettings =
         WakeAlarmSettings(),
     val transit: TransitStatusSettings =
-        TransitStatusSettings()
+        TransitStatusSettings(),
+    val deviceSchedule: List<DeviceScheduleItem> = emptyList()
 )
 
 enum class DataSource {
@@ -293,6 +304,31 @@ object StatusParser {
             wakeAlarm = wakeAlarmSettings,
 
             transit = transitSettings,
+
+            deviceSchedule = root.safeList(
+                "deviceSchedule",
+                emptyList<DeviceScheduleItem>()
+            ) { item ->
+                val key = item.safeString("key")
+                val title = item.safeString("title")
+                val begin = item.safeString("begin")
+                val end = item.safeString("end")
+                val allDay = item.opt("allDay") as? Boolean
+                val beginMillis = parseDeviceCalendarMillis(begin)
+                val endMillis = parseDeviceCalendarMillis(end)
+                require(key.isNotBlank() && title.isNotBlank() &&
+                    allDay != null && beginMillis != null &&
+                    endMillis != null && endMillis >= beginMillis)
+                DeviceScheduleItem(
+                    key = key,
+                    title = title,
+                    begin = begin,
+                    end = end,
+                    allDay = allDay,
+                    calendarName = item.safeString("calendarName"),
+                    notes = item.safeString("notes")
+                )
+            },
 
             updatedLabel = root.safeString(
                 "updated_label",

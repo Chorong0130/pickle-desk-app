@@ -49,6 +49,7 @@ BASE_DIR = Path(__file__).resolve().parent
 
 DATA_DIR = BASE_DIR / "data"
 STATUS_FILE = DATA_DIR / "status.json"
+DEVICE_CALENDAR_FILE = DATA_DIR / "device_calendar.json"
 CONFIG_FILE = BASE_DIR / "config.json"
 ENV_FILE = BASE_DIR / ".env"
 
@@ -82,6 +83,12 @@ LIVE_STATE = {
     "note": "",
     "frames": 0,
 }
+
+# 거치대의 최신 감시 상태는 서버 메모리에서만 유지한다.
+CCTV_STATE_LOCK = threading.Lock()
+CCTV_STATE_TTL = 12 * 60 * 60
+CCTV_STATE = None
+CCTV_STATE_RECEIVED = 0.0
 
 API_TOKEN = ""
 
@@ -572,6 +579,7 @@ NEW_REMOTE_GET_PATHS = {
     "/api/cctv/live/latest.jpg",
     "/api/pc/status",
     "/api/cctv/events",
+    "/api/cctv/state",
 }
 
 NEW_REMOTE_POST_PATHS = {
@@ -580,6 +588,8 @@ NEW_REMOTE_POST_PATHS = {
     "/api/cctv/live/frame",
     "/api/pc/monitor/off",
     "/api/pc/restart",
+    "/api/cctv/state",
+    "/api/calendar/device",
 }
 
 NEW_REMOTE_PATHS = (
@@ -602,6 +612,13 @@ ALL_PATHS = {
     "/api/checklist",
     "/health",
 } | REMOTE_GET_PATHS | REMOTE_POST_PATHS
+
+CCTV_SNAPSHOT_PREFIX = "/api/cctv/snapshot/"
+CCTV_SNAPSHOT_PATTERN = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2})/"
+    r"((?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]"
+    r"_[0-9]{3}(?:_[1-9][0-9]{0,8})?)\.jpg"
+)
 
 # 원격 브리지 인스턴스(서버 시작 시 한 번 생성)
 REMOTE_BRIDGE = None
@@ -950,8 +967,76 @@ CCTV_EVENT_FIELDS = (
     "score",
     "note",
     "image",
-    "bytes"
+    "bytes",
+    "snapshot_id",
+    "image_url"
 )
+
+
+def snapshot_id_from_image(image):
+    """저장 상대경로를 검증하고 스냅샷 식별자를 반환한다."""
+
+    if not isinstance(image, str) or not image.startswith("cctv/"):
+        return None
+
+    match = CCTV_SNAPSHOT_PATTERN.fullmatch(image[5:])
+
+    if match is None:
+        return None
+
+    date_text, stem = match.groups()
+
+    try:
+        datetime.strptime(date_text, "%Y-%m-%d")
+    except ValueError:
+        return None
+
+    # 동일 밀리초에 저장된 파일의 충돌 방지 접미사도 유지한다.
+    return "{}/{}".format(date_text, stem)
+
+
+def cctv_snapshot(path):
+    """CCTV 저장 루트 내부의 JPEG만 바이너리로 반환한다."""
+
+    snapshot_id = snapshot_id_from_image(
+        "cctv/" + path[len(CCTV_SNAPSHOT_PREFIX):]
+    )
+
+    if snapshot_id is None:
+        raise RemoteError(404, "snapshot_not_found")
+
+    root = BASE_DIR / "cctv"
+    bridge_lock = getattr(REMOTE_BRIDGE, "_write_lock", None)
+
+    try:
+        with bridge_lock if bridge_lock is not None else nullcontext():
+            # 루트 자체의 링크 및 외부 경로를 가리키는 링크를 거부한다.
+            if root.resolve() != root:
+                raise RemoteError(404, "snapshot_not_found")
+
+            target = (root / (snapshot_id + ".jpg")).resolve()
+            target.relative_to(root)
+
+            if not target.is_file():
+                raise RemoteError(404, "snapshot_not_found")
+
+            with target.open("rb") as source:
+                frame = source.read(2 * 1024 * 1024 + 1)
+
+    except (FileNotFoundError, NotADirectoryError, ValueError, RuntimeError):
+        raise RemoteError(404, "snapshot_not_found")
+    except PermissionError:
+        raise RemoteError(403, "snapshot_access_denied")
+    except OSError:
+        raise RemoteError(500, "snapshot_read_failed")
+
+    if len(frame) > 2 * 1024 * 1024:
+        raise RemoteError(413, "image_too_large")
+
+    if len(frame) < 4 or not frame.startswith(b"\xff\xd8"):
+        raise RemoteError(404, "snapshot_not_found")
+
+    return frame
 
 CCTV_EVENT_DEFAULT_LIMIT = 20
 CCTV_EVENT_MAX_LIMIT = 50
@@ -1052,6 +1137,17 @@ def _iter_cctv_events(today, since_at):
                         key: event.get(key)
                         for key in CCTV_EVENT_FIELDS
                     }
+
+                    snapshot_id = snapshot_id_from_image(
+                        item.get("image")
+                    )
+
+                    item["snapshot_id"] = snapshot_id
+                    item["image_url"] = (
+                        CCTV_SNAPSHOT_PREFIX + snapshot_id + ".jpg"
+                        if snapshot_id is not None
+                        else None
+                    )
 
                     # 잘못된 유니코드, NaN 등 응답 불가 값도 제외한다.
                     encode_json(item)
@@ -1734,6 +1830,209 @@ def initialize_status_file():
         return False
 
 
+def update_cctv_state(payload):
+    """거치대의 최신 감시 상태를 검증하여 메모리에 저장한다."""
+
+    global CCTV_STATE, CCTV_STATE_RECEIVED
+
+    fields = (
+        "monitoring", "cameraRunning", "autoEnabled", "liveActive"
+    )
+    state = {}
+
+    for key in fields:
+        value = payload.get(key)
+        if type(value) is not bool:
+            raise RemoteError(400, "invalid_" + key)
+        state[key] = value
+
+    name = payload.get("targetDeviceName")
+    if not isinstance(name, str) or len(name) > 200:
+        raise RemoteError(400, "invalid_targetDeviceName")
+
+    phone = payload.get("phoneAtHome")
+    if "phoneAtHome" not in payload or (
+        phone is not None and type(phone) is not bool
+    ):
+        raise RemoteError(400, "invalid_phoneAtHome")
+
+    state["targetDeviceName"] = name
+    state["phoneAtHome"] = phone
+
+    with CCTV_STATE_LOCK:
+        state["receivedAt"] = now_iso()
+        CCTV_STATE_RECEIVED = time.monotonic()
+        CCTV_STATE = state
+
+    return {"ok": True, "state": state.copy()}
+
+
+def read_cctv_state():
+    """12시간이 지난 감시 상태는 반환하지 않는다."""
+
+    global CCTV_STATE, CCTV_STATE_RECEIVED
+
+    with CCTV_STATE_LOCK:
+        if (
+            CCTV_STATE is not None
+            and time.monotonic() - CCTV_STATE_RECEIVED >= CCTV_STATE_TTL
+        ):
+            CCTV_STATE = None
+            CCTV_STATE_RECEIVED = 0.0
+
+        return {
+            "ok": True,
+            "state": CCTV_STATE.copy() if CCTV_STATE is not None else None
+        }
+
+
+def _parse_device_calendar_time(value, all_day):
+    """ISO8601 날짜를 검증한다. 시간대가 없으면 KST로 해석한다."""
+
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError("invalid calendar time")
+
+    if all_day and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        parsed = datetime.strptime(value, "%Y-%m-%d")
+    else:
+        if not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
+            r"(?::[0-9]{2}(?:\.[0-9]{1,6})?)?"
+            r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?",
+            value
+        ):
+            raise ValueError("invalid calendar time")
+
+        text = value[:-1] + "+00:00" if value.endswith("Z") else value
+
+        # Python 3.8에서도 임의의 1~6자리 소수 초를 처리한다.
+        text = re.sub(
+            r"\.([0-9]{1,6})",
+            lambda match: "." + match.group(1).ljust(6, "0"),
+            text
+        )
+        parsed = datetime.fromisoformat(text)
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=KST)
+
+    return parsed.astimezone(KST)
+
+
+def replace_device_calendar(payload):
+    """기기 캘린더 전체를 검증하고 원자적으로 교체한다."""
+
+    device = payload.get("device")
+    items = payload.get("items")
+
+    if (
+        not isinstance(device, str)
+        or not device.strip()
+        or len(device) > 200
+    ):
+        raise RemoteError(400, "invalid_device")
+
+    if not isinstance(items, list) or len(items) > 200:
+        raise RemoteError(400, "invalid_calendar_items")
+
+    # 문자열 필드별 최대 길이를 제한한다.
+    limits = {
+        "key": 200,
+        "title": 500,
+        "calendarName": 200,
+        "notes": 2000
+    }
+    valid_items = []
+
+    for item in items:
+        if not isinstance(item, dict):
+            raise RemoteError(400, "invalid_calendar_item")
+
+        all_day = item.get("allDay")
+
+        if type(all_day) is not bool:
+            raise RemoteError(400, "invalid_allDay")
+
+        clean = {}
+
+        for key, limit in limits.items():
+            value = item.get(key)
+
+            if not isinstance(value, str) or len(value) > limit:
+                raise RemoteError(400, "invalid_calendar_" + key)
+
+            clean[key] = value
+
+        if not clean["key"].strip():
+            raise RemoteError(400, "invalid_calendar_key")
+
+        begin = item.get("begin")
+        end = item.get("end")
+
+        try:
+            begin_at = _parse_device_calendar_time(begin, all_day)
+            end_at = _parse_device_calendar_time(end, all_day)
+
+            if end_at < begin_at:
+                continue
+
+        except (ValueError, OverflowError, OSError):
+            # 날짜를 해석할 수 없는 항목만 제외한다.
+            continue
+
+        clean.update(begin=begin, end=end, allDay=all_day)
+        valid_items.append(clean)
+
+    with FILE_LOCK:
+        data = {
+            "device": device,
+            "items": valid_items,
+            "updatedAt": now_iso()
+        }
+        atomic_write_json(DEVICE_CALENDAR_FILE, data)
+
+    return {
+        "ok": True,
+        "count": len(valid_items),
+        "skipped": len(items) - len(valid_items),
+        "updatedAt": data["updatedAt"]
+    }
+
+
+def read_device_calendar():
+    """저장된 기기 캘린더를 읽는다. 파일이 없으면 빈 목록을 반환한다."""
+
+    with FILE_LOCK:
+        try:
+            data = load_json_file(DEVICE_CALENDAR_FILE)
+        except FileNotFoundError:
+            return []
+
+    items = data.get("items")
+
+    return items if isinstance(items, list) else []
+
+
+def read_cctv_ntfy_topic():
+    """config.json의 유효한 ntfy 토픽만 반환한다."""
+
+    with FILE_LOCK:
+        try:
+            config = load_json_file(CONFIG_FILE)
+        except (OSError, ValueError, RecursionError):
+            return None
+
+    topic = config.get("cctv_ntfy_topic")
+
+    if isinstance(topic, str):
+        topic = topic.strip()
+
+        if re.fullmatch(r"[-_A-Za-z0-9]{1,64}", topic):
+            return topic
+
+    return None
+
+
 def read_status():
     """파일 잠금을 획득한 후 현재 상태를 읽는다."""
 
@@ -2237,7 +2536,12 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
         self.close_connection = True
 
         if code == 501:
-            if self.request_path() not in ALL_PATHS:
+            path = self.request_path()
+
+            if (
+                path not in ALL_PATHS
+                and not path.startswith(CCTV_SNAPSHOT_PREFIX)
+            ):
                 self.send_api_error(
                     404,
                     "not found"
@@ -2280,19 +2584,24 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
             error
         )
 
-    def require_authentication(self):
-        """쓰기 요청의 Authorization 헤더를 검증한다."""
+    def has_valid_authorization(self):
+        """오류 응답 없이 Bearer 인증의 유효성만 검사한다."""
 
         authorization_headers = self.headers.get_all(
             "Authorization",
             []
         )
 
-        if len(authorization_headers) == 1:
-            if verify_authorization(
-                authorization_headers[0]
-            ):
-                return True
+        return (
+            len(authorization_headers) == 1
+            and verify_authorization(authorization_headers[0])
+        )
+
+    def require_authentication(self):
+        """보호된 요청의 Authorization 헤더를 검증한다."""
+
+        if self.has_valid_authorization():
+            return True
 
         self.send_api_error(
             401,
@@ -2640,6 +2949,15 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
                 )
             )
 
+        if path == "/api/cctv/state":
+            if self.command == "POST":
+                return update_cctv_state(payload)
+
+            return read_cctv_state()
+
+        if path == "/api/calendar/device":
+            return replace_device_calendar(payload)
+
         # 아래부터 기존 RemoteBridge 분기 유지
 
         if path == "/api/info":
@@ -2767,6 +3085,21 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.request_path()
 
+        # 동적 스냅샷 경로는 정확 매칭 경로와 별도로 처리한다.
+        if path.startswith(CCTV_SNAPSHOT_PREFIX):
+            if not self.require_authentication():
+                return
+
+            try:
+                frame = cctv_snapshot(path)
+
+            except RemoteError as error:
+                self.send_api_error(error.status, error.error)
+                return
+
+            self.send_live_jpeg(frame)
+            return
+
         if path in REMOTE_GET_PATHS:
             self.handle_remote_request(
                 path=path,
@@ -2785,6 +3118,16 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
 
         try:
             data = read_status_for_response()
+
+            # 저장된 status.json에 포함된 민감한 확장 항목도 제거한다.
+            data.pop("cctv", None)
+            data.pop("deviceSchedule", None)
+
+            if self.has_valid_authorization():
+                data["deviceSchedule"] = read_device_calendar()
+                data["cctv"] = {
+                    "ntfyTopic": read_cctv_ntfy_topic()
+                }
 
         except (
             OSError,

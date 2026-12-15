@@ -19,6 +19,7 @@ import android.graphics.Rect
 import android.graphics.YuvImage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import android.os.Build
 import android.os.Handler
@@ -78,6 +79,25 @@ data class CctvEvent(
     val uploadError: String? = null
 )
 
+data class CctvServerEvent(
+    val id: String,
+    val snapshotId: String,
+    val imageUrl: String,
+    val timestamp: Long,
+    val score: Float,
+    val note: String
+)
+
+data class DeskCctvState(
+    val monitoring: Boolean,
+    val cameraRunning: Boolean,
+    val autoEnabled: Boolean,
+    val liveActive: Boolean,
+    val targetDeviceName: String,
+    val phoneAtHome: Boolean?,
+    val receivedAt: Long
+)
+
 /**
  * 부재중 방범 감시의 현재 상태.
  */
@@ -106,7 +126,11 @@ data class CctvState(
     val liveFrames: Long = 0,
     val lastLiveFrameAt: Long = 0,
     val liveViewerActive: Boolean = false,
-    val liveError: String? = null
+    val liveError: String? = null,
+    val serverEvents: List<CctvServerEvent> = emptyList(),
+    val serverEventsLoadedAt: Long = 0L,
+    val deskState: DeskCctvState? = null,
+    val ntfyTopic: String = ""
 )
 
 /**
@@ -185,15 +209,18 @@ class CctvRepository(
             )
         }
 
-    private val bluetoothManager =
+    private val isDocked = DeviceRole.isDocked
+
+    private val bluetoothManager = if (isDocked) {
         appContext.getSystemService(
             Context.BLUETOOTH_SERVICE
         ) as? BluetoothManager
+    } else null
 
     private val bluetoothAdapter: BluetoothAdapter?
         get() = bluetoothManager?.adapter
 
-    private val initialEvents = loadEvents()
+    private val initialEvents = if (isDocked) loadEvents() else emptyList()
 
     private val _state = MutableStateFlow(
         CctvState(
@@ -465,6 +492,9 @@ class CctvRepository(
 
             active = true
             startLivePolling()
+            startServerPolling()
+            if (!isDocked) return@runOnMain
+            startDeskPublishing()
 
             disconnectedSince = null
             aclConnected = null
@@ -487,6 +517,7 @@ class CctvRepository(
             }
 
             active = false
+            stopServerPolling()
             stopLivePolling()
             stopLiveViewer()
 
@@ -525,6 +556,7 @@ class CctvRepository(
 
             destroyed = true
             active = false
+            stopServerPolling()
             stopLivePolling()
             stopLiveViewer()
 
@@ -556,7 +588,7 @@ class CctvRepository(
                 lastEvent = updatedEvents.firstOrNull()
             )
 
-            persistEvents()
+            if (isDocked) persistEvents()
 
             scope.cancel()
             analysisExecutor.shutdown()
@@ -568,6 +600,7 @@ class CctvRepository(
     // ---------------------------------------------------------
 
     private fun hasCameraPermission(): Boolean {
+        if (!isDocked) return false
         return ContextCompat.checkSelfPermission(
             appContext,
             Manifest.permission.CAMERA
@@ -575,6 +608,7 @@ class CctvRepository(
     }
 
     private fun hasBluetoothPermission(): Boolean {
+        if (!isDocked) return false
 
         if (
             Build.VERSION.SDK_INT <
@@ -622,6 +656,7 @@ class CctvRepository(
 
     fun onCameraPermissionResult(granted: Boolean) {
         runOnMain {
+            if (!isDocked) return@runOnMain
             if (destroyed) {
                 return@runOnMain
             }
@@ -643,6 +678,7 @@ class CctvRepository(
 
     fun onBluetoothPermissionResult(granted: Boolean) {
         runOnMain {
+            if (!isDocked) return@runOnMain
             if (destroyed) {
                 return@runOnMain
             }
@@ -670,6 +706,7 @@ class CctvRepository(
     // ---------------------------------------------------------
 
     fun bondedDevices(): List<CctvDevice> {
+        if (!isDocked) return emptyList()
 
         if (!hasBluetoothPermission()) {
             return emptyList()
@@ -704,6 +741,7 @@ class CctvRepository(
     }
 
     fun refreshBondedDevices(): List<CctvDevice> {
+        if (!isDocked) return emptyList()
         runOnMain {
             if (!destroyed) {
                 refreshPermissions()
@@ -719,6 +757,7 @@ class CctvRepository(
 
     fun selectDevice(device: CctvDevice?) {
         runOnMain {
+            if (!isDocked) return@runOnMain
 
             if (destroyed) {
                 return@runOnMain
@@ -795,6 +834,7 @@ class CctvRepository(
 
     fun setAutoEnabled(enabled: Boolean) {
         runOnMain {
+            if (!isDocked) return@runOnMain
 
             if (destroyed) {
                 return@runOnMain
@@ -839,6 +879,7 @@ class CctvRepository(
 
     fun setPhoneAtHome(value: Boolean?) {
         runOnMain {
+            if (!isDocked) return@runOnMain
 
             if (destroyed || phoneAtHome == value) {
                 return@runOnMain
@@ -884,6 +925,7 @@ class CctvRepository(
 
     fun setMonitoring(enabled: Boolean) {
         runOnMain {
+            if (!isDocked) return@runOnMain
 
             if (destroyed) {
                 return@runOnMain
@@ -922,6 +964,7 @@ class CctvRepository(
     // ---------------------------------------------------------
 
     private fun registerBluetoothReceiver() {
+        if (!isDocked) return
 
         if (
             receiverRegistered ||
@@ -1135,6 +1178,7 @@ class CctvRepository(
     }
 
     private fun checkBluetooth() {
+        if (!isDocked) return
 
         if (!active || destroyed) {
             return
@@ -1397,6 +1441,209 @@ class CctvRepository(
     // Camera ownership
     // ---------------------------------------------------------
 
+    // ---------------------------------------------------------
+    // 서버 감지 기록 및 거치대 상태 공유
+    // ---------------------------------------------------------
+
+    private var serverPollJob: Job? = null
+    private var deskPublishJob: Job? = null
+    private var lastDeskPostAt: Long? = null
+    private val snapshotPattern = Regex(
+        "[0-9]{4}-[0-9]{2}-[0-9]{2}/[0-9]{6}_[0-9]{3}\\.jpg"
+    )
+
+    private fun snapshotPath(value: String): String {
+        val relative = value.trim()
+            .removePrefix("/api/cctv/snapshot/")
+            .removePrefix("/cctv/")
+            .removePrefix("cctv/")
+        return if (snapshotPattern.matches(relative)) {
+            "/api/cctv/snapshot/$relative"
+        } else ""
+    }
+
+    // 토큰은 현재 서버에만 전달한다. 외부 URL 및 리다이렉트 금지.
+    private suspend fun cctvRequest(
+        path: String,
+        payload: JSONObject? = null,
+        image: Boolean = false
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val url = URL(ServerResolver.apiUrl(
+            ServerResolver.currentBase(prefs), path
+        ))
+        require(ServerResolver.isAllowedUrl(url))
+        val token = prefs.apiToken.trim()
+        require(token.isNotBlank()) { "API 토큰이 필요합니다." }
+        val connection = url.openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = if (payload == null) "GET" else "POST"
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 5_000
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("Accept", if (image) "image/jpeg" else "application/json")
+            if (payload != null) {
+                val bytes = payload.toString().toByteArray(Charsets.UTF_8)
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.setFixedLengthStreamingMode(bytes.size)
+                connection.outputStream.use { it.write(bytes) }
+            }
+            val code = connection.responseCode
+            if (code !in 200..299) throw IOException("CCTV HTTP $code")
+            if (image && connection.contentType?.substringBefore(';')?.trim() != "image/jpeg") {
+                throw IOException("JPEG 응답이 아닙니다.")
+            }
+            val limit = if (image) MAX_BODY_BYTES else 256 * 1024
+            connection.inputStream.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    if (output.size() + count > limit) throw IOException("CCTV 응답 크기 초과")
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private suspend fun cctvJson(path: String, payload: JSONObject? = null): JSONObject {
+        val result = JSONObject(String(cctvRequest(path, payload), Charsets.UTF_8))
+        if (!result.optBoolean("ok")) throw IOException("CCTV 서버 요청 실패")
+        return result
+    }
+
+    private fun cctvTime(value: Any?): Long {
+        val text = value?.toString().orEmpty()
+        return text.toLongOrNull()?.takeIf { it > 0L }
+            ?.let { if (it < 100_000_000_000L) it * 1000L else it }
+            ?: parseServerTime(text)
+    }
+
+    private fun parseServerEvents(result: JSONObject): List<CctvServerEvent> {
+        val items = result.getJSONArray("events")
+        return (0 until items.length()).mapNotNull { index ->
+            val item = items.optJSONObject(index) ?: return@mapNotNull null
+            val rawTimestamp = item.optString("timestamp", "")
+            val timestamp = cctvTime(rawTimestamp)
+            if (timestamp <= 0L) return@mapNotNull null
+            val snapshotId = if (item.isNull("snapshot_id")) ""
+                else item.optString("snapshot_id", "").trim()
+            val path = snapshotPath(item.optString("image_url", ""))
+            CctvServerEvent(
+                id = "$rawTimestamp:$snapshotId",
+                snapshotId = snapshotId,
+                imageUrl = path,
+                timestamp = timestamp,
+                score = item.optDouble("score", 0.0).toFloat().let {
+                    if (it.isFinite()) it.coerceIn(0f, 1f) else 0f
+                },
+                note = item.optString("note", "움직임 감지")
+            )
+        }.distinctBy { it.id }.sortedByDescending { it.timestamp }.take(MAX_EVENTS)
+    }
+
+    private fun startServerPolling() {
+        if (serverPollJob?.isActive == true) return
+        serverPollJob = scope.launch {
+            while (isActive) {
+                val started = SystemClock.elapsedRealtime()
+                try {
+                    val result = cctvJson("/api/cctv/events?limit=20")
+                    _state.value = _state.value.copy(
+                        serverEvents = parseServerEvents(result),
+                        serverEventsLoadedAt = System.currentTimeMillis()
+                    )
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { Log.w(TAG, "CCTV events lookup failed", e) }
+                try {
+                    val result = cctvJson("/api/cctv/state")
+                    val desk = result.optJSONObject("state")
+                    val receivedAt = cctvTime(desk?.opt("receivedAt"))
+                    val parsed = if (desk != null && receivedAt > 0L && desk.has("monitoring")) {
+                        DeskCctvState(
+                            monitoring = desk.optBoolean("monitoring"),
+                            cameraRunning = desk.optBoolean("cameraRunning"),
+                            autoEnabled = desk.optBoolean("autoEnabled"),
+                            liveActive = desk.optBoolean("liveActive"),
+                            targetDeviceName = desk.optString("targetDeviceName", ""),
+                            phoneAtHome = if (desk.isNull("phoneAtHome")) null else desk.optBoolean("phoneAtHome"),
+                            receivedAt = receivedAt
+                        )
+                    } else null
+                    _state.value = _state.value.copy(
+                        deskState = parsed
+                    )
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { Log.w(TAG, "CCTV desk state lookup failed", e) }
+                try {
+                    // /api/status는 ok 필드가 없는 상태 JSON도 반환할 수 있다.
+                    val result = JSONObject(
+                        String(cctvRequest("/api/status"), Charsets.UTF_8)
+                    )
+                    if (result.has("ok") && !result.optBoolean("ok")) {
+                        throw IOException("상태 조회 실패")
+                    }
+                    val cctv = result.optJSONObject("cctv")
+                    val topic = if (cctv == null || cctv.isNull("ntfyTopic")) ""
+                        else cctv.optString("ntfyTopic", "").trim()
+                    _state.value = _state.value.copy(ntfyTopic = topic)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { Log.d(TAG, "CCTV ntfy lookup unavailable") }
+                delay((20_000L - (SystemClock.elapsedRealtime() - started)).coerceAtLeast(0L))
+            }
+        }
+    }
+
+    private fun startDeskPublishing() {
+        if (!isDocked || deskPublishJob?.isActive == true) return
+        deskPublishJob = scope.launch {
+            while (isActive) {
+                val now = SystemClock.elapsedRealtime()
+                val remaining = lastDeskPostAt?.let { (30_000L - (now - it)).coerceAtLeast(0L) } ?: 0L
+                if (remaining > 0L) delay(remaining)
+                if (!active || destroyed) break
+                val current = _state.value
+                lastDeskPostAt = SystemClock.elapsedRealtime()
+                try {
+                    cctvJson("/api/cctv/state", JSONObject()
+                        .put("monitoring", current.monitoring)
+                        .put("cameraRunning", current.cameraRunning)
+                        .put("autoEnabled", current.autoEnabled)
+                        .put("liveActive", current.liveActive)
+                        .put("targetDeviceName", current.targetDeviceName)
+                        .put("phoneAtHome", current.phoneAtHome ?: JSONObject.NULL))
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { Log.w(TAG, "CCTV desk state publish failed", e) }
+            }
+        }
+    }
+
+    private fun stopServerPolling() {
+        serverPollJob?.cancel()
+        serverPollJob = null
+        deskPublishJob?.cancel()
+        deskPublishJob = null
+    }
+
+    suspend fun loadSnapshot(event: CctvServerEvent): Bitmap? {
+        val path = snapshotPath(event.imageUrl)
+        if (path.isBlank()) return null
+        return try {
+            val bytes = cctvRequest(path, image = true)
+            withContext(Dispatchers.Default) {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Log.w(TAG, "CCTV snapshot lookup failed", e); null }
+    }
+
     private val liveApi = HomeControlApi(prefs)
     private val _liveFrame = MutableStateFlow<Bitmap?>(null)
     val liveFrame: StateFlow<Bitmap?> = _liveFrame.asStateFlow()
@@ -1409,7 +1656,7 @@ class CctvRepository(
     private val queuedLive = java.util.concurrent.atomic.AtomicReference<QueuedLive?>(null)
     private val liveCleanup = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private fun canSendLive(): Boolean = active && !destroyed &&
+    private fun canSendLive(): Boolean = isDocked && active && !destroyed &&
         _state.value.cameraRunning && _state.value.liveActive
 
     private fun startLivePolling() {
@@ -1447,6 +1694,7 @@ class CctvRepository(
                 delay(2_000L)
             }
         }
+        if (!isDocked) return
         liveUploadJob = scope.launch {
             var failures = 0
             while (isActive) {
@@ -1620,6 +1868,7 @@ class CctvRepository(
     }
 
     private fun syncCamera() {
+        if (!isDocked) return
 
         val shouldRun =
             active &&
@@ -1638,6 +1887,7 @@ class CctvRepository(
     }
 
     private fun startCamera() {
+        if (!isDocked) return
 
         if (
             cameraStarting ||
@@ -1867,6 +2117,7 @@ class CctvRepository(
 
         try {
 
+            if (!isDocked) return
             val now = SystemClock.elapsedRealtime()
             if (canSendLive() && session.generation == generation && now - session.lastLiveAt >= 1000L) {
                 session.lastLiveAt = now
@@ -2024,6 +2275,7 @@ class CctvRepository(
     // ---------------------------------------------------------
 
     private fun onMotionDetected(score: Float) {
+        if (!isDocked) return
 
         if (!_state.value.monitoring) {
             return
@@ -2335,6 +2587,10 @@ class CctvRepository(
         event: CctvEvent,
         file: File
     ) {
+        if (!isDocked) {
+            file.delete()
+            return
+        }
 
         scope.launch {
 
@@ -2540,6 +2796,7 @@ class CctvRepository(
         event: CctvEvent,
         jpeg: ByteArray
     ) {
+        check(isDocked) { "거치대에서만 감지 이벤트를 전송할 수 있습니다." }
 
         val body = JSONObject()
             .put("timestamp", event.timestamp)

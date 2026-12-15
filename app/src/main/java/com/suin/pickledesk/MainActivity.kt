@@ -24,6 +24,7 @@ import com.suin.pickledesk.data.AppUpdater
 import com.suin.pickledesk.data.CctvRepository
 import com.suin.pickledesk.data.CalendarRepository
 import com.suin.pickledesk.data.CustomItemsRepository
+import com.suin.pickledesk.data.DeviceRole
 import com.suin.pickledesk.data.Prefs
 import com.suin.pickledesk.data.SpotifyAuthManager
 import com.suin.pickledesk.data.SpotifyRepository
@@ -74,39 +75,11 @@ class MainActivity : ComponentActivity() {
 
 
     // ---------------------------------------------------------
-    // 기기 판별
-    //
-    // 거치대(토스 프론트)만 풀스크린으로 쓴다. 일반 폰에서는 시스템
-    // 내비게이션바를 그대로 두어 뒤로가기·홈 제스처를 가리지 않는다.
-    //
-    // 토스 프론트 실측값: BRAND=Phh, MODEL=Phh-Treble vanilla,
-    // PRODUCT=lineage_arm64_bvS (MANUFACTURER 는 unknown 으로 나온다).
+    // 기기 판별 규칙은 DeviceRole로 이동했다.
+    // 거치대(토스 프론트)만 풀스크린으로 사용한다.
     // ---------------------------------------------------------
 
-    private val isDockedDevice: Boolean by lazy {
-        val brand = Build.BRAND.orEmpty()
-        val model = Build.MODEL.orEmpty()
-        val product = Build.PRODUCT.orEmpty()
-
-        val trebleGsi =
-            brand.equals("Phh", ignoreCase = true) ||
-                model.startsWith(
-                    "Phh-Treble",
-                    ignoreCase = true
-                ) ||
-                model.startsWith(
-                    "Phh_Treble",
-                    ignoreCase = true
-                )
-
-        val dockProduct =
-            product.equals(
-                "lineage_arm64_bvS",
-                ignoreCase = true
-            )
-
-        trebleGsi || dockProduct
-    }
+    private val isDockedDevice = DeviceRole.isDocked
 
 
     // ---------------------------------------------------------

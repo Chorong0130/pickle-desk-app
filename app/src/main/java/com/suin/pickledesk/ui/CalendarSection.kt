@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.sp
 import com.suin.pickledesk.R
 import com.suin.pickledesk.data.CalendarOption
 import com.suin.pickledesk.data.CalendarSnapshot
+import com.suin.pickledesk.data.DeviceScheduleItem
+import com.suin.pickledesk.data.parseDeviceCalendarMillis
 import com.suin.pickledesk.data.ScheduleItem
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
@@ -89,7 +91,8 @@ fun ScheduleCalendarSection(
         calendarId: Long?
     ) -> Unit,
     onAddRemote: () -> Unit = {},
-    onEditRemote: (ScheduleItem) -> Unit = {}
+    onEditRemote: (ScheduleItem) -> Unit = {},
+    deviceScheduleItems: List<DeviceScheduleItem> = emptyList()
 ) {
 
     var addDialogVisible by remember {
@@ -110,12 +113,14 @@ fun ScheduleCalendarSection(
         remoteItems,
         calendar.events,
         calendar.permissionGranted,
+        deviceScheduleItems,
         scheduleNow
     ) {
         mergeScheduleItems(
             remoteItems = remoteItems,
             calendar = calendar,
-            now = scheduleNow
+            now = scheduleNow,
+            deviceScheduleItems = deviceScheduleItems
         )
     }
 
@@ -1191,7 +1196,8 @@ private fun CalendarSelectionButton(
 private fun mergeScheduleItems(
     remoteItems: List<ScheduleItem>,
     calendar: CalendarSnapshot,
-    now: Long = System.currentTimeMillis()
+    now: Long = System.currentTimeMillis(),
+    deviceScheduleItems: List<DeviceScheduleItem> = emptyList()
 ): List<ScheduleDisplayItem> {
 
     val remote = remoteItems.mapNotNull { item ->
@@ -1258,7 +1264,35 @@ private fun mergeScheduleItems(
         emptyList()
     }
 
-    return (remote + device)
+    val localKeys = device.map { it.title to it.beginMillis }.toSet()
+    val synced = deviceScheduleItems.mapNotNull { item ->
+        val begin = parseDeviceCalendarMillis(item.begin)
+            ?: return@mapNotNull null
+        val end = parseDeviceCalendarMillis(item.end)
+            ?: return@mapNotNull null
+        if (end < begin || (item.title to begin) in localKeys) {
+            return@mapNotNull null
+        }
+        val effectiveEnd = resolveDeviceScheduleEnd(
+            beginMillis = begin,
+            endMillis = end,
+            allDay = item.allDay
+        )
+        if (effectiveEnd < now) return@mapNotNull null
+
+        ScheduleDisplayItem(
+            beginMillis = begin,
+            endMillis = effectiveEnd,
+            allDay = item.allDay,
+            title = item.title,
+            subtitle = listOf(item.calendarName, item.notes)
+                .filter { it.isNotBlank() }.joinToString(" · "),
+            deviceEvent = true,
+            remote = null
+        )
+    }.distinctBy { it.title to it.beginMillis }
+
+    return (remote + device + synced)
         .sortedWith(
             compareBy<ScheduleDisplayItem> {
                 it.beginMillis == null

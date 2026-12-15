@@ -29,19 +29,13 @@ import com.suin.pickledesk.data.WakeAlarmSettings
  */
 @Composable
 fun WakeAlarmSettingsDialog(
-  localEnabled: Boolean,
   settings: WakeAlarmSettings,
   onDismiss: () -> Unit,
   onSave: (
-    localEnabled: Boolean,
     serverEnabled: Boolean,
     prepMinutes: Int
   ) -> Unit
 ) {
-  var local by remember {
-    mutableStateOf(localEnabled)
-  }
-
   var server by remember {
     mutableStateOf(settings.enabled)
   }
@@ -71,15 +65,7 @@ fun WakeAlarmSettingsDialog(
         verticalArrangement = Arrangement.spacedBy(12.dp)
       ) {
         WakeAlarmSwitchRow(
-          label = "이 기기 알람",
-          checked = local,
-          onCheckedChange = {
-            local = it
-          }
-        )
-
-        WakeAlarmSwitchRow(
-          label = "토스 프론트 알람",
+          label = "자동 기상 알람",
           checked = server,
           onCheckedChange = {
             server = it
@@ -145,7 +131,7 @@ fun WakeAlarmSettingsDialog(
         enabled = valid,
         onClick = {
           val minutes = prep ?: return@Button
-          onSave(local, server, minutes)
+          onSave(server, minutes)
           onDismiss()
         }
       ) {

@@ -46,6 +46,7 @@ KST = timezone(timedelta(hours=9))
 DEFAULT_NTFY_SERVER = "https://ntfy.sh"
 DEFAULT_MIN_INTERVAL = 15.0
 NTFY_TIMEOUT = 5.0
+MAX_ATTACHMENT_BYTES = 1024 * 1024
 
 NOTIFICATION_TITLE = "🚨 CCTV 움직임 감지"
 
@@ -248,7 +249,8 @@ class CctvNotifier:
         captured_at,
         note=None,
         relative_image=None,
-        test=False
+        test=False,
+        image_path=None
     ):
         """푸시 발송을 예약하고 네트워크 완료를 기다리지 않는다."""
 
@@ -279,12 +281,9 @@ class CctvNotifier:
                 if test is True:
                     title = "[테스트] " + title
 
+                capture_time = _format_capture_time(captured_at)
                 lines = [
-                    "감지 시각: {}".format(
-                        _format_capture_time(
-                            captured_at
-                        )
-                    )
+                    "감지 시각: {}".format(capture_time)
                 ]
 
                 if isinstance(note, str) and note.strip():
@@ -294,18 +293,16 @@ class CctvNotifier:
                         )
                     )
 
-                if relative_image:
-                    lines.append(
-                        "이미지: {}".format(
-                            relative_image
-                        )
-                    )
-
+                # 기존 relative_image 인자는 호환성을 위해 유지하되
+                # 알림 본문에는 로컬 경로를 포함하지 않는다.
                 message = "\n".join(lines)
+                attachment_title = "{} · {}".format(
+                    title, capture_time[-8:]
+                )
 
                 worker = threading.Thread(
                     target=self._publish,
-                    args=(title, message),
+                    args=(title, message, image_path, attachment_title),
                     name="cctv-ntfy-publisher",
                     daemon=True
                 )
@@ -338,8 +335,41 @@ class CctvNotifier:
     # ntfy HTTP 발송
     # --------------------------------------------------------
 
-    def _publish(self, title, message):
-        """별도 데몬 스레드에서 ntfy 서버로 HTTP POST를 수행한다."""
+    def _read_attachment(self, image_path):
+        """절대경로의 1MB 이하 JPEG만 읽고 실패하면 None을 반환한다."""
+
+        if image_path is None:
+            return None
+
+        try:
+            path = os.fspath(image_path)
+
+            if (
+                not isinstance(path, str)
+                or not os.path.isabs(path)
+                or not path.lower().endswith(".jpg")
+                or not os.path.isfile(path)
+            ):
+                return None
+
+            with open(path, "rb") as source:
+                image = source.read(MAX_ATTACHMENT_BYTES + 1)
+
+            if (
+                4 <= len(image) <= MAX_ATTACHMENT_BYTES
+                and image.startswith(b"\xff\xd8")
+                and image.endswith(b"\xff\xd9")
+            ):
+                return image
+
+        except (OSError, ValueError, TypeError):
+            # 로컬 파일 경로와 오류 원문은 로그에 노출하지 않는다.
+            pass
+
+        return None
+
+    def _publish(self, title, message, image_path=None, attachment_title=None):
+        """별도 데몬 스레드에서 JPEG 첨부 또는 텍스트 알림을 발송한다."""
 
         try:
             parsed = urlsplit(self._server)
@@ -382,11 +412,30 @@ class CctvNotifier:
                     "Bearer " + self._token
                 )
 
+            image = self._read_attachment(image_path)
+
+            if image is not None:
+                headers["Content-Type"] = "image/jpeg"
+                headers["Filename"] = "snapshot.jpg"
+                # 첨부 모드에서는 감지 시각을 제목에 포함한다.
+                # Message 헤더는 사용하지 않고 본문은 JPEG만 전송한다.
+                headers["Title"] = _encode_title(
+                    attachment_title or "{} · {}".format(
+                        title, _format_capture_time(None)[-8:]
+                    )
+                )
+                data = image
+                method = "PUT"
+
+            else:
+                data = message.encode("utf-8")
+                method = "POST"
+
             request = Request(
                 url=url,
-                data=message.encode("utf-8"),
+                data=data,
                 headers=headers,
-                method="POST"
+                method=method
             )
 
             opener = build_opener(

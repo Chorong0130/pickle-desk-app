@@ -2338,7 +2338,8 @@ finally {
             captured_at=captured_at,
             note=event.get("note"),
             relative_image=relative_image,
-            test=(test is True)
+            test=(test is True),
+            image_path=image_path
         )
 
         return self._response(

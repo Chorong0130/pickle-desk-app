@@ -13,6 +13,11 @@ import android.util.Log
 import com.suin.pickledesk.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.TimeZone
@@ -57,6 +62,9 @@ class CalendarRepository(context: Context) {
         const val LOCAL_CALENDAR_NAME = "pickle_desk_local"
 
         const val LOCAL_CALENDAR_COLOR = 0xFF4285F4.toInt()
+
+        val deviceSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val deviceSyncMutex = Mutex()
     }
 
 
@@ -179,7 +187,7 @@ class CalendarRepository(context: Context) {
                 emptyList()
             }
 
-            CalendarSnapshot(
+            val snapshot = CalendarSnapshot(
                 permissionGranted = true,
 
                 events = events,
@@ -191,6 +199,17 @@ class CalendarRepository(context: Context) {
 
                 error = null
             )
+
+            // Only the mobile device publishes its local calendar.
+            if (!DeviceRole.isDocked && snapshot.permissionGranted &&
+                snapshot.events.isNotEmpty()) {
+                deviceSyncScope.launch {
+                    deviceSyncMutex.withLock {
+                        DeviceCalendarSync.push(Prefs(appContext), snapshot)
+                    }
+                }
+            }
+            snapshot
 
         } catch (e: CancellationException) {
 

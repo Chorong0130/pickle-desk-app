@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +49,15 @@ data class FavoriteTransit(
     val destination: String,
     val cityCode: String = "25",
     val travelMinutes: Int = 0
+)
+
+data class TransitSearchResult(
+    val label: String,
+    val stopId: String,
+    val stopName: String,
+    val routeName: String,
+    val provider: TransitProvider,
+    val detail: String
 )
 
 data class TransitArrival(
@@ -584,6 +594,142 @@ class TransitRepository(
     // ---------------------------------------------------------
     // Real-time transit arrivals
     // ---------------------------------------------------------
+
+    // Search is invoked only by an explicit user action.
+    suspend fun searchStops(
+        provider: TransitProvider,
+        query: String,
+        cityCode: String = "25",
+        byRoute: Boolean = false
+    ): List<TransitSearchResult> = withContext(Dispatchers.IO) {
+        val term = query.trim()
+        if (term.isBlank()) return@withContext emptyList()
+        if (provider == TransitProvider.SEOUL_SUBWAY) {
+            return@withContext listOf(TransitSearchResult(
+                label = term, stopId = term, stopName = term,
+                routeName = "", provider = provider, detail = "역명"
+            ))
+        }
+        val apiKey = when (provider) {
+            TransitProvider.SEOUL_BUS -> prefs.transitSeoulBusApiKey.trim()
+            TransitProvider.TAGO_BUS -> prefs.transitPublicApiKey.trim()
+            TransitProvider.SEOUL_SUBWAY -> error("Unexpected provider")
+        }
+        if (apiKey.isBlank()) {
+            throw IOException(MESSAGE_NO_KEY)
+        }
+        val key = encodeApiKey(apiKey)
+        val encoded = urlEncode(term)
+        val city = urlEncode(cityCode.trim().ifBlank { "25" })
+        try {
+            val results = when (provider) {
+                TransitProvider.SEOUL_BUS -> {
+                    val base = "http://ws.bus.go.kr/api/rest"
+                    if (byRoute) {
+                        val routes = searchSeoulBlocks(httpGet(
+                            "$base/busRouteInfo/getBusRouteList?ServiceKey=$key&strSrch=$encoded"
+                        )).sortedBy { xmlTag(it, "busRouteNm") != term }
+                        routes.filter { xmlTag(it, "busRouteId").isNotBlank() }
+                            .take(3).flatMap { route ->
+                                val id = urlEncode(xmlTag(route, "busRouteId"))
+                                val name = xmlTag(route, "busRouteNm")
+                                searchSeoulBlocks(httpGet(
+                                    "$base/busRouteInfo/getStaionByRoute?ServiceKey=$key&busRouteId=$id"
+                                )).mapNotNull { block ->
+                                    seoulSearchResult(block, name)
+                                }
+                            }
+                    } else {
+                        searchSeoulBlocks(httpGet(
+                            "$base/stationinfo/getStationByName?ServiceKey=$key&stSrch=$encoded"
+                        )).mapNotNull { seoulSearchResult(it, "") }
+                    }
+                }
+                TransitProvider.TAGO_BUS -> {
+                    val base = "https://apis.data.go.kr/1613000"
+                    val params = "serviceKey=$key&cityCode=$city&numOfRows=200&pageNo=1&_type=xml"
+                    if (byRoute) {
+                        val routes = searchTagoBlocks(httpGet(
+                            "$base/BusRouteInfoInqireService/getRouteNoList?$params&routeNo=$encoded"
+                        )).sortedBy { xmlTag(it, "routeno") != term }
+                        routes.filter { xmlTag(it, "routeid").isNotBlank() }
+                            .take(3).flatMap { route ->
+                                val id = urlEncode(xmlTag(route, "routeid"))
+                                val name = xmlTag(route, "routeno")
+                                searchTagoBlocks(httpGet(
+                                    "$base/BusRouteInfoInqireService/getRouteAcctoThrghSttnList?$params&routeId=$id"
+                                )).mapNotNull { tagoSearchResult(it, name) }
+                            }
+                    } else {
+                        searchTagoBlocks(httpGet(
+                            "$base/BusSttnInfoInqireService/getSttnNoList?$params&nodeNm=$encoded"
+                        )).mapNotNull { tagoSearchResult(it, "") }
+                    }
+                }
+                TransitProvider.SEOUL_SUBWAY -> emptyList()
+            }
+            results.distinctBy { Triple(it.provider, it.stopId, it.routeName) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "정류장 검색 실패 (${provider.name}): ${e.javaClass.simpleName}")
+            throw IOException("검색에 실패했습니다. API 키와 네트워크를 확인하세요.")
+        }
+    }
+
+    private fun searchSeoulBlocks(response: String): List<String> {
+        val code = xmlTag(response, "headerCd")
+        if (code == "4") return emptyList()
+        if (code != "0") throw IOException("서울버스 XML 응답 오류")
+        return xmlBlocks(response, "itemList").ifEmpty {
+            xmlBlocks(response, "item")
+        }
+    }
+
+    private fun searchTagoBlocks(response: String): List<String> {
+        val code = xmlTag(response, "resultCode").ifBlank {
+            xmlTag(response, "returnReasonCode")
+        }
+        checkTagoResultCode(code)
+        if (code == "03" || code == "3") return emptyList()
+        if (code.isBlank()) throw IOException("TAGO 응답 구조 오류")
+        return xmlBlocks(response, "item")
+    }
+
+    private fun seoulSearchResult(
+        block: String,
+        route: String
+    ): TransitSearchResult? {
+        val id = xmlTag(block, "arsId").replace("-", "")
+        val name = xmlTag(block, "stNm").ifBlank { xmlTag(block, "stationNm") }
+        if (!id.matches(Regex("[0-9]{5}")) || id == "00000" || name.isBlank()) return null
+        return TransitSearchResult(
+            label = listOf(name, route).filter { it.isNotBlank() }.joinToString(" "),
+            stopId = id,
+            stopName = name,
+            routeName = route,
+            provider = TransitProvider.SEOUL_BUS,
+            detail = id
+        )
+    }
+
+    private fun tagoSearchResult(
+        block: String,
+        route: String
+    ): TransitSearchResult? {
+        val id = xmlTag(block, "nodeid")
+        val name = xmlTag(block, "nodenm")
+        val number = xmlTag(block, "nodeNo")
+        if (id.isBlank() || name.isBlank()) return null
+        return TransitSearchResult(
+            label = listOf(name, route).filter { it.isNotBlank() }.joinToString(" "),
+            stopId = id,
+            stopName = name,
+            routeName = route,
+            provider = TransitProvider.TAGO_BUS,
+            detail = number.ifBlank { id }
+        )
+    }
 
     suspend fun loadArrivals(
         favorite: FavoriteTransit

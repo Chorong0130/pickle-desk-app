@@ -47,6 +47,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +72,7 @@ import com.suin.pickledesk.data.ScheduleItem
 import com.suin.pickledesk.data.TransitNextSchedule
 import com.suin.pickledesk.data.TransitProvider
 import com.suin.pickledesk.data.TransitRepository
+import com.suin.pickledesk.data.TransitSearchResult
 import com.suin.pickledesk.data.TransitStatus
 import com.suin.pickledesk.data.TransitStopState
 import com.suin.pickledesk.data.TransitTripBriefing
@@ -81,6 +83,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -914,6 +918,7 @@ private fun TransitFavoritesCard(
         val original = editingFavorite
         TransitFavoriteDialog(
             initial = original,
+            repository = repository,
             onSave = { favorite ->
                 if (original == null) {
                     repository.addFavorite(favorite)
@@ -1297,6 +1302,7 @@ private fun rememberTransitArrivals(
 @Composable
 private fun TransitFavoriteDialog(
     initial: FavoriteTransit?,
+    repository: TransitRepository,
     onSave: (FavoriteTransit) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1315,6 +1321,42 @@ private fun TransitFavoriteDialog(
     var cityCode by remember(initial) { mutableStateOf(initial?.cityCode ?: "25") }
     var travelMinutes by remember(initial) {
         mutableStateOf(initial?.travelMinutes?.takeIf { it > 0 }?.toString().orEmpty())
+    }
+
+    val searchScope = rememberCoroutineScope()
+    var query by remember(initial) { mutableStateOf("") }
+    var byRoute by remember(initial) { mutableStateOf(false) }
+    var searching by remember(initial) { mutableStateOf(false) }
+    var searchResults by remember(initial) { mutableStateOf<List<TransitSearchResult>>(emptyList()) }
+    var searchMessage by remember(initial) { mutableStateOf<String?>(null) }
+    var resultPage by remember(initial) { mutableStateOf(0) }
+    var advanced by remember(initial) { mutableStateOf(initial != null) }
+
+    fun clearResults() {
+        searchResults = emptyList()
+        searchMessage = null
+        resultPage = 0
+    }
+
+    fun saveFavorite() {
+        val cleanStopName = stopName.trim()
+        val cleanRouteName = routeName.trim()
+        val cleanLabel = label.trim().ifBlank {
+            "$cleanStopName $cleanRouteName".trim()
+        }
+        onSave(FavoriteTransit(
+            id = initial?.id ?: UUID.randomUUID().toString(),
+            label = cleanLabel,
+            provider = provider,
+            stopId = stopId.trim(),
+            stopName = cleanStopName,
+            routeName = cleanRouteName,
+            direction = direction.trim(),
+            keywords = keywords.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+            destination = destination.trim(),
+            cityCode = cityCode.trim().ifBlank { "25" },
+            travelMinutes = travelMinutes.trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+        ))
     }
 
     val stopIdLabel = when (provider) {
@@ -1350,14 +1392,24 @@ private fun TransitFavoriteDialog(
                             .fillMaxWidth()
                             .selectable(
                                 selected = provider == option,
-                                onClick = { provider = option },
+                                enabled = !searching,
+                                onClick = {
+                                    if (provider != option) {
+                                        provider = option
+                                        stopId = ""
+                                        stopName = ""
+                                        routeName = ""
+                                        clearResults()
+                                    }
+                                },
                                 role = Role.RadioButton
                             ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
                             selected = provider == option,
-                            onClick = null
+                            onClick = null,
+                            enabled = !searching
                         )
                         Text(
                             text = transitProviderLabel(option),
@@ -1367,22 +1419,136 @@ private fun TransitFavoriteDialog(
                     }
                 }
 
-                TransitTextField(stopId, { stopId = it }, stopIdLabel)
-                if (stopId.isBlank()) {
-                    Text(
-                        text = "ID가 없어도 저장할 수 있지만 실시간 조회에는 ID 또는 역명이 필요합니다.",
-                        fontSize = 11.sp,
-                        color = DeskColors.TextSecondary
+                if (provider != TransitProvider.SEOUL_SUBWAY) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { byRoute = false; clearResults() }, enabled = !searching) {
+                            Text(if (!byRoute) "✓ 정류장명" else "정류장명")
+                        }
+                        TextButton(onClick = { byRoute = true; clearResults() }, enabled = !searching) {
+                            Text(if (byRoute) "✓ 노선명" else "노선명")
+                        }
+                    }
+                }
+                if (provider == TransitProvider.TAGO_BUS) {
+                    OutlinedTextField(
+                        value = cityCode,
+                        onValueChange = { cityCode = it; clearResults() },
+                        enabled = !searching,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("TAGO 도시코드") },
+                        singleLine = true
                     )
                 }
-                TransitTextField(stopName, { stopName = it }, "정류장명")
-                TransitTextField(routeName, { routeName = it }, "노선명")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it; clearResults() },
+                        enabled = !searching,
+                        modifier = Modifier.weight(1f),
+                        label = { Text(when {
+                            provider == TransitProvider.SEOUL_SUBWAY -> "역명 검색"
+                            byRoute -> "노선명 검색 (예: 1120)"
+                            else -> "정류장명 검색"
+                        }) },
+                        placeholder = { Text(when {
+                            provider == TransitProvider.SEOUL_SUBWAY -> "예: 창동"
+                            byRoute -> "예: 1120"
+                            else -> "예: 창5동현대1차"
+                        }) },
+                        singleLine = true
+                    )
+                    Button(
+                        enabled = !searching && query.isNotBlank(),
+                        onClick = {
+                            val selectedProvider = provider
+                            val term = query.trim()
+                            val selectedCity = cityCode
+                            val routeSearch = byRoute
+                            clearResults()
+                            searching = true
+                            searchScope.launch {
+                                try {
+                                    searchResults = repository.searchStops(
+                                        provider = selectedProvider,
+                                        query = term,
+                                        cityCode = selectedCity,
+                                        byRoute = routeSearch
+                                    )
+                                    if (searchResults.isEmpty()) {
+                                        searchMessage = "결과 없음 · 직접 입력을 사용하세요"
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    searchMessage = e.message ?: "검색에 실패했습니다."
+                                } finally {
+                                    searching = false
+                                }
+                            }
+                        }
+                    ) { Text("검색") }
+                }
+                if (searching) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text("검색 중…", fontSize = 12.sp)
+                }
+                searchMessage?.let { Text(it, fontSize = 12.sp, color = DeskColors.TextSecondary) }
+                searchResults.drop(resultPage * 8).take(8).forEach { result ->
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            provider = result.provider
+                            stopId = result.stopId
+                            stopName = result.stopName
+                            routeName = result.routeName.ifBlank { routeName }
+                            if (label.isBlank()) {
+                                label = "$stopName $routeName".trim()
+                            }
+                            clearResults()
+                            // New favorites can be saved with a single result tap.
+                            if (initial == null) saveFavorite() else advanced = true
+                        }
+                    ) {
+                        Text(listOf(result.label, result.detail)
+                            .filter { it.isNotBlank() }.joinToString(" · "))
+                    }
+                }
+                if (searchResults.size > 8) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(enabled = resultPage > 0, onClick = { resultPage-- }) { Text("이전") }
+                        Text("${resultPage + 1} / ${(searchResults.size + 7) / 8}")
+                        TextButton(enabled = (resultPage + 1) * 8 < searchResults.size,
+                            onClick = { resultPage++ }) { Text("다음") }
+                    }
+                }
+                if (initial == null && searchResults.isNotEmpty()) {
+                    Text("검색 결과를 누르면 바로 저장됩니다.", fontSize = 11.sp,
+                        color = DeskColors.TextSecondary)
+                }
+                if (stopId.isNotBlank()) {
+                    Text("선택: $stopName $routeName · $stopId", fontSize = 12.sp)
+                }
+                TextButton(onClick = { advanced = !advanced }) {
+                    Text(if (advanced) "▾ 고급: 직접 입력" else "▸ 고급: 직접 입력")
+                }
+                if (advanced) {
+                    TransitTextField(stopId, { stopId = it }, stopIdLabel)
+                    if (stopId.isBlank()) {
+                        Text(
+                            text = "ID가 없어도 저장할 수 있지만 실시간 조회에는 ID 또는 역명이 필요합니다.",
+                            fontSize = 11.sp,
+                            color = DeskColors.TextSecondary
+                        )
+                    }
+                    TransitTextField(stopName, { stopName = it }, "정류장명")
+                    TransitTextField(routeName, { routeName = it }, "노선명")
+                }
                 TransitTextField(direction, { direction = it }, "방향/메모")
                 TransitTextField(keywords, { keywords = it }, "매칭 키워드 (쉼표 구분)")
                 TransitTextField(destination, { destination = it }, "목적지 (길찾기)")
-                if (provider == TransitProvider.TAGO_BUS) {
-                    TransitTextField(cityCode, { cityCode = it }, "TAGO 도시코드")
-                }
                 OutlinedTextField(
                     value = travelMinutes,
                     onValueChange = { travelMinutes = it },
@@ -1395,31 +1561,8 @@ private fun TransitFavoriteDialog(
         },
         confirmButton = {
             Button(
-                onClick = {
-                    val cleanStopName = stopName.trim()
-                    val cleanRouteName = routeName.trim()
-                    val cleanLabel = label.trim().ifBlank {
-                        "$cleanStopName $cleanRouteName".trim()
-                    }
-                    onSave(
-                        FavoriteTransit(
-                            id = initial?.id ?: UUID.randomUUID().toString(),
-                            label = cleanLabel,
-                            provider = provider,
-                            stopId = stopId.trim(),
-                            stopName = cleanStopName,
-                            routeName = cleanRouteName,
-                            direction = direction.trim(),
-                            keywords = keywords.split(",")
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() },
-                            destination = destination.trim(),
-                            cityCode = cityCode.trim().ifBlank { "25" },
-                            travelMinutes = travelMinutes.trim().toIntOrNull()
-                                ?.coerceAtLeast(0) ?: 0
-                        )
-                    )
-                }
+                enabled = !searching,
+                onClick = { saveFavorite() }
             ) {
                 Text(text = "저장")
             }
