@@ -45,7 +45,7 @@ import java.util.TimeZone
 import kotlinx.coroutines.delay
 
 
-private const val MAX_VISIBLE_SCHEDULE_ITEMS = 8
+private const val MAX_VISIBLE_SCHEDULE_ITEMS = 15
 
 private const val DEFAULT_EVENT_DURATION_MS = 60L * 60L * 1000L
 
@@ -1213,7 +1213,7 @@ private fun mergeScheduleItems(
         }
 
         // 날짜 파싱 실패 항목은 유지
-        // 종료 시각을 확인할 수 있는 경우만 제외
+        // 표시 종료 시각이 지난 일정만 제외
         if (parsed != null &&
             parsed.endMillis < now
         ) {
@@ -1232,10 +1232,33 @@ private fun mergeScheduleItems(
         )
     }
 
+    // 같은 날짜와 같은 정규화 제목의 서버 일정은
+    // 최초 항목만 유지
+    // 날짜를 파싱하지 못한 일정은 중복 제거 대상에서 제외
+    val uniqueRemote = mutableListOf<ScheduleDisplayItem>()
+
+    remote.forEach { item ->
+
+        val duplicate = uniqueRemote.any { existing ->
+
+            isSameScheduleDay(existing, item) &&
+                normalizeScheduleTitle(existing.title)
+                    .let { normalized ->
+                        normalized.isNotEmpty() &&
+                            normalized ==
+                            normalizeScheduleTitle(item.title)
+                    }
+        }
+
+        if (!duplicate) {
+            uniqueRemote.add(item)
+        }
+    }
+
     val device = if (calendar.permissionGranted) {
         calendar.events.mapNotNull { event ->
 
-            val effectiveEnd = resolveDeviceScheduleEnd(
+            val effectiveEnd = resolveScheduleDisplayEnd(
                 beginMillis = event.beginMillis,
                 endMillis = event.endMillis,
                 allDay = event.allDay
@@ -1264,21 +1287,33 @@ private fun mergeScheduleItems(
         emptyList()
     }
 
-    val localKeys = device.map { it.title to it.beginMillis }.toSet()
+    // 폰 캘린더와 서버 동기화 기기 일정의
+    // 기존 중복 제거 규칙 유지
+    val localKeys = device.map {
+        it.title to it.beginMillis
+    }.toSet()
+
     val synced = deviceScheduleItems.mapNotNull { item ->
+
         val begin = parseDeviceCalendarMillis(item.begin)
             ?: return@mapNotNull null
+
         val end = parseDeviceCalendarMillis(item.end)
             ?: return@mapNotNull null
+
         if (end < begin || (item.title to begin) in localKeys) {
             return@mapNotNull null
         }
-        val effectiveEnd = resolveDeviceScheduleEnd(
+
+        val effectiveEnd = resolveScheduleDisplayEnd(
             beginMillis = begin,
             endMillis = end,
             allDay = item.allDay
         )
-        if (effectiveEnd < now) return@mapNotNull null
+
+        if (effectiveEnd < now) {
+            return@mapNotNull null
+        }
 
         ScheduleDisplayItem(
             beginMillis = begin,
@@ -1286,13 +1321,27 @@ private fun mergeScheduleItems(
             allDay = item.allDay,
             title = item.title,
             subtitle = listOf(item.calendarName, item.notes)
-                .filter { it.isNotBlank() }.joinToString(" · "),
+                .filter { it.isNotBlank() }
+                .joinToString(" · "),
             deviceEvent = true,
             remote = null
         )
     }.distinctBy { it.title to it.beginMillis }
 
-    return (remote + device + synced)
+    // 서버 일정과 중복되는 기기 일정은 제외
+    // 관리 및 편집이 가능한 서버 일정을 우선 유지
+    val uniqueDevice = (device + synced).filterNot { item ->
+
+        uniqueRemote.any { remoteItem ->
+
+            isDuplicateDeviceSchedule(
+                remote = remoteItem,
+                device = item
+            )
+        }
+    }
+
+    return (uniqueRemote + uniqueDevice)
         .sortedWith(
             compareBy<ScheduleDisplayItem> {
                 it.beginMillis == null
@@ -1303,6 +1352,130 @@ private fun mergeScheduleItems(
             }
         )
         .take(MAX_VISIBLE_SCHEDULE_ITEMS)
+}
+
+// -------------------------------------------------------------
+// Schedule duplicate detection helpers
+// -------------------------------------------------------------
+
+private fun resolveScheduleDisplayEnd(
+    beginMillis: Long,
+    endMillis: Long,
+    allDay: Boolean
+): Long {
+
+    // 종일 일정은 기존 종료 날짜 계산 로직 재사용
+    if (allDay) {
+        return resolveDeviceScheduleEnd(
+            beginMillis = beginMillis,
+            endMillis = endMillis,
+            allDay = true
+        )
+    }
+
+    // 유효한 종료 시각이 없는 일정은 시작 후 60분까지 유지
+    if (endMillis <= beginMillis) {
+        return beginMillis + DEFAULT_EVENT_DURATION_MS
+    }
+
+    // 종료 시각이 명시된 일정은 실제 종료 시각 사용
+    return endMillis
+}
+
+private fun normalizeScheduleTitle(
+    title: String
+): String {
+
+    // 소문자로 변환하고 공백, 괄호, 문장부호 제거
+    // 한글을 포함한 유니코드 문자와 숫자는 유지
+    return title
+        .lowercase(Locale.ROOT)
+        .replace(
+            Regex("""[\s\p{Z}\p{P}]+"""),
+            ""
+        )
+}
+
+private fun isSameScheduleDay(
+    first: ScheduleDisplayItem,
+    second: ScheduleDisplayItem
+): Boolean {
+
+    // 날짜를 확인할 수 없는 일정은 중복으로 판단하지 않음
+    val firstBegin = first.beginMillis
+        ?: return false
+
+    val secondBegin = second.beginMillis
+        ?: return false
+
+    // 기존 한국 시간 기준 날짜 계산 헬퍼 재사용
+    return scheduleStartOfDay(firstBegin) ==
+        scheduleStartOfDay(secondBegin)
+}
+
+private fun isDuplicateDeviceSchedule(
+    remote: ScheduleDisplayItem,
+    device: ScheduleDisplayItem
+): Boolean {
+
+    // 서버 일정과 기기 일정 사이에서만 중복 판단
+    if (remote.remote == null ||
+        remote.deviceEvent ||
+        !device.deviceEvent
+    ) {
+        return false
+    }
+
+    // 한국 시간 기준으로 같은 날짜의 일정만 비교
+    if (!isSameScheduleDay(remote, device)) {
+        return false
+    }
+
+    val remoteTitle = normalizeScheduleTitle(
+        remote.title
+    )
+
+    val deviceTitle = normalizeScheduleTitle(
+        device.title
+    )
+
+    // 빈 제목으로 인한 잘못된 중복 판단 방지
+    if (remoteTitle.isEmpty() ||
+        deviceTitle.isEmpty()
+    ) {
+        return false
+    }
+
+    // 정규화된 제목이 같으면 시각과 관계없이 중복
+    if (remoteTitle == deviceTitle) {
+        return true
+    }
+
+    // 한쪽 제목이 다른 쪽 제목을 포함하는지 확인
+    val containsTitle =
+        remoteTitle.contains(deviceTitle) ||
+            deviceTitle.contains(remoteTitle)
+
+    if (!containsTitle) {
+        return false
+    }
+
+    // 제목이 포함 관계이고 둘 다 종일이면 중복
+    if (remote.allDay && device.allDay) {
+        return true
+    }
+
+    val remoteBegin = remote.beginMillis
+        ?: return false
+
+    val deviceBegin = device.beginMillis
+        ?: return false
+
+    // 제목이 포함 관계이고 시작 시각 차이가
+    // 60분 이내이면 중복
+    return kotlin.math.abs(
+        remoteBegin - deviceBegin
+    ) <= DEFAULT_EVENT_DURATION_MS
 }
 
 // -------------------------------------------------------------
@@ -1582,6 +1755,7 @@ private fun resolveRemoteScheduleTimes(
     item: ScheduleItem,
     parsed: ParsedRemoteDate
 ): ParsedRemoteDate {
+
     // 날짜 범위는 마지막 날 자정 직전까지 유지
     if (parsed.isDateRange) {
         return parsed
@@ -1591,6 +1765,7 @@ private fun resolveRemoteScheduleTimes(
 
     val range = scheduleTimeRangePattern.find(text)
 
+    // 시작 시각과 종료 시각이 명시된 일정
     if (range != null) {
         val begin = scheduleMillisAtTime(
             parsed.beginMillis,
@@ -1618,6 +1793,7 @@ private fun resolveRemoteScheduleTimes(
 
     val single = scheduleSingleTimePattern.find(text)
 
+    // 시작 시각만 명시된 일정은 60분 동안 유지
     if (single != null) {
         val millis = scheduleMillisAtTime(
             parsed.beginMillis,
@@ -1626,12 +1802,30 @@ private fun resolveRemoteScheduleTimes(
 
         return parsed.copy(
             beginMillis = millis,
-            endMillis = millis,
+            endMillis = millis + DEFAULT_EVENT_DURATION_MS,
             allDay = false
         )
     }
 
-    return parsed
+    // ISO 날짜 형식에 시작 시각만 포함된 경우에도
+    // 기본 일정 지속 시간 적용
+    if (!parsed.allDay) {
+
+        return parsed.copy(
+            endMillis = if (
+                parsed.endMillis <= parsed.beginMillis
+            ) {
+                parsed.beginMillis + DEFAULT_EVENT_DURATION_MS
+            } else {
+                parsed.endMillis
+            }
+        )
+    }
+
+    // 종일 또는 시각이 없는 일정은 당일 종료까지 유지
+    return parsed.copy(
+        endMillis = scheduleEndOfDay(parsed.beginMillis)
+    )
 }
 
 private fun resolveDeviceScheduleEnd(

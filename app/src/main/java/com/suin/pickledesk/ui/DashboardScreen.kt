@@ -54,7 +54,6 @@ import com.suin.pickledesk.data.CalendarSnapshot
 import com.suin.pickledesk.data.CctvDevice
 import com.suin.pickledesk.data.CctvRepository
 import com.suin.pickledesk.data.CustomItemsRepository
-import com.suin.pickledesk.data.DDayItem
 import com.suin.pickledesk.data.DeviceRole
 import com.suin.pickledesk.data.NowPlaying
 import com.suin.pickledesk.data.NowPlayingSource
@@ -203,7 +202,7 @@ private enum class DashboardTab(
  * 대시보드는 5개 탭으로 구성된다.
  *
  * HOME     : 시계와 오늘 날씨.
- * SCHEDULE : D-Day와 기기 캘린더 연동.
+ * SCHEDULE : 기기 캘린더 일정.
  * TRANSIT  : 이동 브리핑과 즐겨찾기 교통 정보.
  * MONEY    : 금융 정보.
  * MONITOR  : 부재중 방범과 음악 재생.
@@ -224,6 +223,7 @@ fun DashboardScreen(
     hasBluetoothPermission: Boolean,
     onRequestBluetoothPermission: () -> Unit,
     calendarRepository: CalendarRepository,
+    @Suppress("UNUSED_PARAMETER")
     customItemsRepository: CustomItemsRepository,
     hasCalendarPermission: Boolean,
     onRequestCalendarPermissions: () -> Unit,
@@ -476,13 +476,6 @@ fun DashboardScreen(
 
 
     // ---------------------------------------------------------
-    // User customization state
-    // ---------------------------------------------------------
-
-    val customDdays by customItemsRepository.ddays
-        .collectAsState()
-
-    // ---------------------------------------------------------
     // Remote status.json editor state
     // ---------------------------------------------------------
 
@@ -542,28 +535,6 @@ fun DashboardScreen(
 
     val data =
         snapshot.data
-
-
-    // ---------------------------------------------------------
-    // Merge remote D-Day items with locally created items
-    // ---------------------------------------------------------
-
-    val mergedDDays = remember(
-        data.ddays,
-        customDdays
-    ) {
-
-        data.ddays + customDdays.map { item ->
-
-            DDayItem(
-                label = item.label,
-
-                sub = item.sub,
-
-                date = item.date
-            )
-        }
-    }
 
 
     // ---------------------------------------------------------
@@ -1444,38 +1415,6 @@ fun DashboardScreen(
     }
 
 
-
-
-
-    // ---------------------------------------------------------
-    // Custom item management callbacks
-    // ---------------------------------------------------------
-
-    val onAddCustomDDay: (
-        String,
-        String,
-        String
-    ) -> Unit = {
-        label,
-        date,
-        sub ->
-
-        customItemsRepository.addDDay(
-            label = label,
-
-            date = date,
-
-            sub = sub
-        )
-    }
-
-    val onRemoveCustomDDay: (String) -> Unit = { id ->
-
-        customItemsRepository.removeDDay(
-            id = id
-        )
-    }
-
     // ---------------------------------------------------------
     // Dashboard UI
     // ---------------------------------------------------------
@@ -1929,17 +1868,6 @@ fun DashboardScreen(
 
 
                         // -------------------------------------
-                        // Remote + custom D-Day items
-                        // -------------------------------------
-
-                        DDaySection(
-                            items = mergedDDays,
-
-                            now = now
-                        )
-
-
-                        // -------------------------------------
                         // Remote + device calendar schedules
                         // -------------------------------------
 
@@ -1984,18 +1912,6 @@ fun DashboardScreen(
                             message = statusSaveMessage
                         )
 
-
-                        // -------------------------------------
-                        // Custom D-Day management
-                        // -------------------------------------
-
-                        CustomDDayManager(
-                            items = customDdays,
-
-                            onAdd = onAddCustomDDay,
-
-                            onRemove = onRemoveCustomDDay
-                        )
                     }
 
 
