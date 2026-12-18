@@ -25,6 +25,7 @@ import com.suin.pickledesk.data.CctvRepository
 import com.suin.pickledesk.data.CalendarRepository
 import com.suin.pickledesk.data.CustomItemsRepository
 import com.suin.pickledesk.data.DeviceRole
+import com.suin.pickledesk.data.HomeWifiService
 import com.suin.pickledesk.data.Prefs
 import com.suin.pickledesk.data.SpotifyAuthManager
 import com.suin.pickledesk.data.SpotifyRepository
@@ -249,6 +250,10 @@ class MainActivity : ComponentActivity() {
         // -----------------------------------------------------
         // Initialize existing repositories
         // -----------------------------------------------------
+
+        if (!isDockedDevice) {
+            HomeWifiService.start(applicationContext)
+        }
 
         prefs = Prefs(
             applicationContext

@@ -2,7 +2,7 @@ import java.net.URI
 import java.util.Properties
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.provider.Property
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
@@ -42,22 +42,15 @@ fun buildConfigString(name: String, fallback: String = ""): String {
     return "\"$value\""
 }
 
-// 집 PC LAN 주소에서 호스트만 뽑는다(평문 HTTP 예외 등록용).
-val configuredLanHost: String = run {
-    val explicit = localValue("DESK_LAN_HOST")
-
-    if (explicit.isNotBlank()) {
-        explicit
-    } else {
-        val lanUrl = localValue("DESK_LAN_URL")
-
-        try {
-            if (lanUrl.isBlank()) "" else URI(lanUrl).host.orEmpty()
-        } catch (_: Exception) {
-            ""
-        }
-    }
-}
+// 단일 설정과 목록을 합쳐 호스트별로 한 번만 HTTP 예외를 등록한다.
+val configuredLanHosts = (
+    localValue("DESK_LAN_URLS").split(',') + localValue("DESK_LAN_URL")
+).mapNotNull { value ->
+    runCatching { URI(value.trim()).host }.getOrNull()
+}.plus(localValue("DESK_LAN_HOST"))
+    .map { it.lowercase() }
+    .filter { it.isNotBlank() && it !in setOf("ws.bus.go.kr", "swopenapi.seoul.go.kr") }
+    .distinct()
 
 /**
  * network_security_config.xml 을 빌드 시 생성한다.
@@ -69,7 +62,7 @@ val configuredLanHost: String = run {
 abstract class GenerateNetworkSecurityConfig : DefaultTask() {
 
     @get:Input
-    abstract val lanHost: Property<String>
+    abstract val lanHosts: ListProperty<String>
 
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
@@ -78,8 +71,6 @@ abstract class GenerateNetworkSecurityConfig : DefaultTask() {
     fun generate() {
         val xmlDir = outputDir.get().asFile.resolve("xml")
         xmlDir.mkdirs()
-
-        val host = lanHost.get().trim()
 
         val lines = mutableListOf(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>",
@@ -95,7 +86,7 @@ abstract class GenerateNetworkSecurityConfig : DefaultTask() {
             "        <domain includeSubdomains=\"true\">swopenapi.seoul.go.kr</domain>"
         )
 
-        if (host.isNotBlank()) {
+        for (host in lanHosts.get()) {
             lines += "        <domain includeSubdomains=\"false\">$host</domain>"
         }
 
@@ -117,7 +108,7 @@ androidComponents {
         val generate = tasks.register<GenerateNetworkSecurityConfig>(
             "generate${capitalised}NetworkSecurityConfig"
         ) {
-            lanHost.set(configuredLanHost)
+            lanHosts.set(configuredLanHosts)
         }
 
         variant.sources.res?.addGeneratedSourceDirectory(
@@ -137,8 +128,8 @@ android {
         minSdk = 24
         targetSdk = 34
 
-        versionCode = 4
-        versionName = "1.2.1"
+        versionCode = 5
+        versionName = "1.2.2"
 
         // --- 홈서버 / 터널 / 알림 ---------------------------------------
         // 비어 있으면 앱은 설정 화면에서 입력한 주소만 사용한다.
@@ -158,6 +149,18 @@ android {
             "String",
             "DEFAULT_LAN_SERVER_URL",
             buildConfigString("DESK_LAN_URL")
+        )
+
+        buildConfigField(
+            "String",
+            "DEFAULT_LAN_SERVER_URLS",
+            buildConfigString("DESK_LAN_URLS")
+        )
+
+        buildConfigField(
+            "String",
+            "DEFAULT_HOME_SSID",
+            buildConfigString("DESK_HOME_SSID")
         )
 
         buildConfigField(

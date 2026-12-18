@@ -30,6 +30,10 @@
     <uses-permission
         android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
     <!-- Calendar read/write -->
     <uses-permission
         android:name="android.permission.READ_CALENDAR" />
@@ -171,6 +175,16 @@
             </intent-filter>
 
         </activity>
+
+        <service
+            android:name=".data.HomeWifiService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Continuously observe phone Wi-Fi connections to report arrival to the user's home server" />
+        </service>
 
         <!-- 자동 기상 알람 -->
         <receiver

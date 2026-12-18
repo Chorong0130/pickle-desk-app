@@ -12,21 +12,16 @@ import kotlin.coroutines.coroutineContext
 
 object ServerResolver {
 
-  /**
-   * 집 PC LAN 주소의 호스트(선택).
-   *
-   * local.properties(DESK_LAN_URL)에서 주입된 값이며, 비어 있으면
-   * 평문 HTTP LAN 후보를 아예 쓰지 않는다(HTTPS 만 허용).
-   */
-  val LAN_HOST: String = run {
-    val lanUrl = Prefs.LAN_SERVER_URL
+  private fun hostOf(base: String): String? =
+    runCatching { URI(base).host }.getOrNull()
 
-    try {
-      if (lanUrl.isBlank()) "" else URI(lanUrl).host.orEmpty()
-    } catch (_: Exception) {
-      ""
-    }
-  }
+  // 기존 단일 호스트 참조와의 호환성을 유지한다.
+  val LAN_HOST: String = hostOf(Prefs.LAN_SERVER_URL)
+    ?: Prefs.LAN_SERVER_URLS.firstNotNullOfOrNull { hostOf(it) }.orEmpty()
+
+  private val lanHosts = Prefs.LAN_SERVER_URLS
+    .mapNotNull { hostOf(it)?.lowercase() }
+    .toSet()
 
   private const val LAN_TIMEOUT_MS = 3_000
   private const val REMOTE_TIMEOUT_MS = 5_000
@@ -91,7 +86,7 @@ object ServerResolver {
         "http",
         ignoreCase = true
       ) &&
-        url.host == LAN_HOST
+        url.host.lowercase() in lanHosts
       )
   }
 
@@ -307,6 +302,14 @@ object ServerResolver {
    */
   suspend fun resolveStatus(
     prefs: Prefs
+  ): ResolvedStatus = resolveCandidates(prefs, httpsOnly = false)
+
+  internal suspend fun resolveHttps(prefs: Prefs): ResolvedStatus =
+    resolveCandidates(prefs, httpsOnly = true)
+
+  private suspend fun resolveCandidates(
+    prefs: Prefs,
+    httpsOnly: Boolean
   ): ResolvedStatus {
     return withContext(Dispatchers.IO) {
       val token = prefs.apiToken
@@ -322,6 +325,10 @@ object ServerResolver {
 
         return try {
           val normalizedBase = normalizeBase(base)
+
+          if (httpsOnly && !normalizedBase.startsWith("https://")) {
+            return null
+          }
 
           val statusUrl = customStatusUrl
             ?: apiUrl(
@@ -340,7 +347,7 @@ object ServerResolver {
               "http",
               ignoreCase = true
             ) &&
-            parsedUrl.host == LAN_HOST
+            parsedUrl.host.lowercase() in lanHosts
           ) {
             LAN_TIMEOUT_MS
           } else {
@@ -412,11 +419,9 @@ object ServerResolver {
       }
 
       // 2. 집 내부 LAN 주소(설정한 경우에만)
-      if (Prefs.LAN_SERVER_URL.isNotBlank()) {
-        tryCandidate(
-          Prefs.LAN_SERVER_URL
-        )?.let {
-          return@withContext it
+      if (!httpsOnly) {
+        for (base in Prefs.LAN_SERVER_URLS) {
+          tryCandidate(base)?.let { return@withContext it }
         }
       }
 

@@ -1,6 +1,7 @@
 package com.suin.pickledesk.data
 
 import android.content.Context
+import android.net.Network
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -8,6 +9,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 import kotlin.coroutines.coroutineContext
 
@@ -19,7 +21,8 @@ internal object HttpClient {
     url: String,
     apiToken: String = "",
     timeoutMs: Int = 10_000,
-    requireOk: Boolean = false
+    requireOk: Boolean = false,
+    network: Network? = null
   ): String {
     val parsedUrl = URL(url)
 
@@ -29,8 +32,8 @@ internal object HttpClient {
       "HTTPS or trusted LAN URL is required"
     }
 
-    val connection = parsedUrl.openConnection()
-      as HttpURLConnection
+    val connection = (network?.openConnection(parsedUrl, Proxy.NO_PROXY)
+      ?: parsedUrl.openConnection()) as HttpURLConnection
 
     try {
       connection.requestMethod = "GET"

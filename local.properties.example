@@ -20,9 +20,18 @@
 DESK_SERVER_URL=
 
 # 집 PC 의 LAN 주소(선택). 같은 와이파이에 있을 때 터널보다 빠르게 붙습니다.
-# 이 값의 호스트만 평문 HTTP 예외로 network_security_config.xml 에 자동 등록됩니다.
-# 예) http://192.168.0.10:8787
+# 단일 주소만 사용해도 됩니다.
 DESK_LAN_URL=
+
+# 쉼표로 구분한 집 LAN 주소 목록. 목록 순서대로 검사한 뒤 단일 주소도 포함합니다.
+# 예) DESK_LAN_URLS=http://desk-a.home.arpa:8787,http://desk-b.home.arpa:8787
+# 각 호스트에 HTTP 예외가 생깁니다. 자동 보고에는 API 토큰이 필요합니다.
+DESK_LAN_URLS=
+
+# 선택 사항. 집 Wi-Fi 이름을 따옴표 없이 입력합니다. 비워 두면 보조 판정을 끕니다.
+# LAN 확인에 실패하고 정밀 위치 권한이 이미 허용된 경우에만 이름을 비교합니다.
+# 일치하면 HTTPS로 귀가 상태를 보고합니다. 실제 이름은 local.properties에만 입력하세요.
+DESK_HOME_SSID=
 
 # 홈서버 API 토큰(선택). 서버의 config.json api_token 과 같은 값입니다.
 # 비워 두면 앱은 토큰 없이 읽기만 합니다.

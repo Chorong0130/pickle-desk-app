@@ -43,6 +43,9 @@ class WakeAlarmReceiver : BroadcastReceiver() {
 
     when (intent.action) {
       Intent.ACTION_BOOT_COMPLETED -> {
+        if (!DeviceRole.isDocked) {
+          HomeWifiService.start(app)
+        }
         WakeAlarmScheduler.restore(app)
 
         // 부팅 직후 가장 가까운 일정 기준으로 다시 계산한다.

@@ -28,6 +28,14 @@ class Prefs(context: Context) {
     val LAN_SERVER_URL: String =
       BuildConfig.DEFAULT_LAN_SERVER_URL.trim().trimEnd('/')
 
+    val LAN_SERVER_URLS: List<String> =
+      (BuildConfig.DEFAULT_LAN_SERVER_URLS.split(',') + LAN_SERVER_URL)
+        .map { it.trim().trimEnd('/') }
+        .filter { it.isNotBlank() }
+        .distinct()
+
+    val HOME_SSID: String = BuildConfig.DEFAULT_HOME_SSID.trim()
+
     /** 홈서버 API 토큰(선택). 비어 있으면 인증 헤더 없이 읽기만 한다. */
     val DEFAULT_API_TOKEN: String =
       BuildConfig.DEFAULT_API_TOKEN.trim()

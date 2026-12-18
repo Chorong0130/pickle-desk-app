@@ -1,5 +1,6 @@
 package com.suin.pickledesk.data
 
+import android.net.Network
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -11,6 +12,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -125,10 +127,43 @@ class StatusEditor(
     }
   }
 
+  internal suspend fun reportHome(
+    base: String,
+    network: Network?
+  ) = editMutex.withLock {
+    val token = prefs.apiToken.trim()
+    require(token.isNotEmpty())
+    val endpoint = ServerResolver.apiUrl(base, "/api/status")
+    val raw = HttpClient.get(
+      url = endpoint,
+      apiToken = token,
+      timeoutMs = 5_000,
+      requireOk = true,
+      network = network
+    )
+    val root = JSONObject(raw)
+    val response = if (root.opt("phone_at_home") == true) {
+      raw
+    } else {
+      root.remove("deviceSchedule")
+      root.remove("cctv")
+      root.put("phone_at_home", true)
+      postStatus(endpoint, token, root.toString(), network)
+    }
+    check(JSONObject(response).opt("phone_at_home") == true)
+    StatusParser.parse(response)
+    prefs.saveCache(
+      json = response,
+      fetchedAt = System.currentTimeMillis(),
+      url = ServerResolver.apiUrl(base, "/status.json")
+    )
+  }
+
   private fun postStatus(
     url: String,
     token: String,
-    raw: String
+    raw: String,
+    network: Network? = null
   ): String {
 
     val parsedUrl = URL(url)
@@ -139,8 +174,8 @@ class StatusEditor(
 
     val body = raw.toByteArray(Charsets.UTF_8)
 
-    val connection = parsedUrl.openConnection()
-      as HttpURLConnection
+    val connection = (network?.openConnection(parsedUrl, Proxy.NO_PROXY)
+      ?: parsedUrl.openConnection()) as HttpURLConnection
 
     try {
       connection.requestMethod = "POST"
