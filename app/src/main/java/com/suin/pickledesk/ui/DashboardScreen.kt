@@ -1938,6 +1938,8 @@ fun DashboardScreen(
                         WakeAlarmCard(
                             settings = data.wakeAlarm,
 
+                            alarm = wakeAlarmState,
+
                             saving = savingStatus,
 
                             onServerEnabledChange = { enabled ->

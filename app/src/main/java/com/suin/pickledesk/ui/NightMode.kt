@@ -30,6 +30,28 @@ internal fun nightMinutes(text: String): Int? {
 internal fun deskClock(time: Long, pattern: String = "HH:mm"): String =
     SimpleDateFormat(pattern, Locale.KOREA).format(Date(time))
 
+/**
+ * 자동 기상 알람의 예약 시각을 표시용 문자열로 만든다.
+ * 오늘/내일이면 그 말을 쓰고, 그 밖의 날짜는 "M/d(E) HH:mm" 형식으로 적는다.
+ */
+internal fun formatWakeAlarm(triggerMillis: Long, now: Long = System.currentTimeMillis()): String {
+    val target = Calendar.getInstance().apply { timeInMillis = triggerMillis }
+    val today = Calendar.getInstance().apply { timeInMillis = now }
+    val tomorrow = Calendar.getInstance().apply {
+        timeInMillis = now
+        add(Calendar.DAY_OF_YEAR, 1)
+    }
+    fun sameDay(a: Calendar, b: Calendar): Boolean =
+        a.get(Calendar.YEAR) == b.get(Calendar.YEAR) &&
+            a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+    val time = deskClock(triggerMillis)
+    return when {
+        sameDay(today, target) -> "오늘 $time"
+        sameDay(tomorrow, target) -> "내일 $time"
+        else -> deskClock(triggerMillis, "M/d(E) HH:mm")
+    }
+}
+
 @Composable
 fun NightModeHost(activity: Activity, prefs: Prefs, content: @Composable (Boolean) -> Unit) {
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -64,7 +86,7 @@ fun NightModeHost(activity: Activity, prefs: Prefs, content: @Composable (Boolea
         if (sleep) Box(Modifier.fillMaxSize().background(Color(0xFF05070A)).clickable { awakeUntil = SystemClock.elapsedRealtime() + 30_000L }, contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(deskClock(now), fontSize = 76.sp, color = Color(0xFF535D68))
-                Text(if (alarm.scheduled) "알람 ${deskClock(alarm.triggerMillis)}" else "알람 없음", color = Color(0xFF535D68), fontSize = 20.sp)
+                Text(if (alarm.scheduled) "알람 ${formatWakeAlarm(alarm.triggerMillis, now)}" else "알람 없음", color = Color(0xFF535D68), fontSize = 20.sp)
                 Text("화면을 터치하면 30초 동안 일반 화면으로 복귀합니다.", color = Color(0xFF424B55), fontSize = 12.sp)
             }
         }
