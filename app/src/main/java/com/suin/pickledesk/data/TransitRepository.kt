@@ -227,6 +227,13 @@ class TransitRepository(
             "1032" to "GTX-A"
         )
 
+        private val NON_ARRIVAL_KEYWORDS = listOf(
+            "운행종료",
+            "출발대기",
+            "막차",
+            "종료"
+        )
+
         private val remainingStopsPatterns = listOf(
             Regex("""(\d+)\s*번째\s*전"""),
             Regex("""(\d+)\s*정거장\s*전"""),
@@ -1217,8 +1224,12 @@ class TransitRepository(
         } else {
             null
         }
-        val stops = parseRemainingStops(primary)
-            ?: orderDifference
+        val nonArrival = isNonArrivalMessage(primary)
+        val stops = if (nonArrival) {
+            null
+        } else {
+            parseRemainingStops(primary) ?: orderDifference
+        }
 
         return TransitArrival(
             routeName = displayRouteName,
@@ -1229,8 +1240,9 @@ class TransitRepository(
             secondMessage = if (useSecond) "" else second,
             remainingStops = stops,
             matchKeys = matchKeys,
-            minutesUntil = roundedArrivalMinutes(
-                seconds.trim().toLongOrNull()
+            minutesUntil = seoulArrivalMinutes(
+                seconds.trim().toLongOrNull(),
+                primary
             ),
             stopsBefore = stops,
             lastStationName = cleanArrivalField(lastStation),
@@ -1258,6 +1270,28 @@ class TransitRepository(
         val value = seconds?.takeIf { it >= 0L }
             ?: return null
         return value / 60L + if (value % 60L >= 30L) 1L else 0L
+    }
+
+    /*
+     * 서울버스 arrmsg1에는 운행종료·출발대기 같은 안내 문구가 오지만
+     * 같은 응답의 traTime1은 0으로 내려온다. 이 0을 도착 시간으로 해석하면
+     * UI에서 "곧 도착"으로 잘못 표시되므로, 안내 문구면 null로 둔다.
+     * traTime이 0이어도 arrmsg1에 "곧 도착"이 없으면 원문을 그대로 쓰게 null.
+     */
+    private fun isNonArrivalMessage(message: String): Boolean {
+        val text = message.trim()
+        if (text.isBlank()) return false
+        return NON_ARRIVAL_KEYWORDS.any { text.contains(it) }
+    }
+
+    private fun seoulArrivalMinutes(
+        seconds: Long?,
+        message: String
+    ): Long? {
+        if (isNonArrivalMessage(message)) return null
+        val minutes = roundedArrivalMinutes(seconds)
+        if (minutes == 0L && !message.contains("곧 도착")) return null
+        return minutes
     }
 
     private fun selectBusRoutes(
@@ -1628,15 +1662,17 @@ class TransitRepository(
                 seconds?.let { formatArrivalSeconds(it) }.orEmpty()
             }.ifBlank { currentLocation }
             if (first.isBlank()) return@mapNotNull null
+            val nonArrival = isNonArrivalMessage(first) ||
+                isNonArrivalMessage(currentLocation)
 
             TransitArrival(
                 routeName = lineName,
                 direction = direction,
                 firstMessage = first,
                 secondMessage = currentLocation.takeUnless { it == first }.orEmpty(),
-                remainingStops = parseRemainingStops(first),
-                minutesUntil = roundedArrivalMinutes(seconds),
-                stopsBefore = parseRemainingStops(first),
+                remainingStops = if (nonArrival) null else parseRemainingStops(first),
+                minutesUntil = if (nonArrival) null else roundedArrivalMinutes(seconds),
+                stopsBefore = if (nonArrival) null else parseRemainingStops(first),
                 lastStationName = currentLocation
             )
         }
