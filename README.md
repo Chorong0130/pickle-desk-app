@@ -3,7 +3,7 @@
 # 🖥️ Pickle Desk — 피클 관제탑
 
 **폐기된 POS 단말(토스 프론트 1.5)을 안드로이드 상시 관제탑으로 되살리는 프로젝트**
-_부트로더 우회 → 커스텀 ROM → 네이티브 앱 → 집 PC 홈서버 → 무선 디버깅까지, 처음부터 따라 하는 가이드_
+_부트로더 우회 → 커스텀 ROM → 네이티브 앱 → 라즈베리파이4 홈서버 → 무선 디버깅까지, 처음부터 따라 하는 가이드_
 
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-BOM%202024.06-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white)
@@ -23,6 +23,7 @@ _부트로더 우회 → 커스텀 ROM → 네이티브 앱 → 집 PC 홈서버
   - [1.1 무엇을 만드나](#11-무엇을-만드나)
   - [1.2 화면 구성 — 5탭](#12-화면-구성--5탭)
   - [1.3 전체 구조](#13-전체-구조)
+  - [1.4 최근 변경 사항 (v1.2.x)](#14-최근-변경-사항-v12x)
 - [2. 준비물](#2-준비물)
 - [Step 1. 토스 프론트 1.5에 리니지OS 올리기](#step-1-토스-프론트-15에-리니지os-올리기)
 - [Step 2. 무선 디버깅(ADB over Wi-Fi) 설정하기](#step-2-무선-디버깅adb-over-wi-fi-설정하기)
@@ -39,12 +40,12 @@ _부트로더 우회 → 커스텀 ROM → 네이티브 앱 → 집 PC 홈서버
 
 ### 1.1 무엇을 만드나
 
-집이나 책상에 두고 **꺼지지 않는 정보 화면** 하나를 만드는 프로젝트입니다. 요즘은 폰·노트북·태블릿 어디서나 볼 수 있지만, 정작 "매일 아침 확인해야 하는 것"은 여전히 여러 앱과 탭에 흩어져 있습니다. 일정, D-Day, 날씨, 다음 이동 시간, 잔고 요약 — 이걸 한 화면에 고정해 두는 것이 목표입니다.
+집이나 책상에 두고 **꺼지지 않는 정보 화면** 하나를 만드는 프로젝트입니다. 요즘은 폰·노트북·태블릿 어디서나 볼 수 있지만, 정작 "매일 아침 확인해야 하는 것"은 여전히 여러 앱과 탭에 흩어져 있습니다. 일정, 날씨, 다음 이동 시간, 잔고 요약 — 이걸 한 화면에 고정해 두는 것이 목표입니다.
 
 재료는 두 가지입니다.
 
 1. **토스 프론트 1.5세대(`PLF02WH`)** — 가맹점용 결제 단말. 단종됐고 개인에게 신품을 팔지 않지만, 중고 시장에 5만 원 안팎으로 풀립니다. RK3399 SoC라 리니지OS가 올라갑니다.
-2. **나만의 앱 + 집 PC의 작은 서버** — 앱은 화면만 담당하고, 값은 서버가 단일 소스로 관리합니다.
+2. **나만의 앱 + 라즈베리파이4 8GB 홈서버** — 앱은 화면만 담당하고, 값은 서버가 단일 소스로 관리합니다. 처음에는 집 PC에서 돌렸고, 2026-12 라즈베리파이4로 옮겼습니다.
 
 이 저장소는 결과물(앱·서버 코드)과 함께 **"어떻게 여기까지 왔는지"를 순서대로 다시 밟을 수 있는 절차**를 담고 있습니다. 안드로이드 개발 경험이 없어도, AI(피클·ChatGPT)에게 물어가며 따라 할 수 있게 썼습니다.
 
@@ -53,9 +54,9 @@ _부트로더 우회 → 커스텀 ROM → 네이티브 앱 → 집 PC 홈서버
 | **기기** | TOSS Front 1.5세대 `PLF02WH` (RK3399, 10.1" 1280×800) |
 | **OS** | LineageOS 18.1 (Android 11) — 순정 록킹 해제 후 커스텀 ROM 플래싱 |
 | **앱** | Kotlin · Jetpack Compose(Material3) 단일 Activity, 하단 5탭 키오스크 |
-| **서버** | 집 PC의 Python 표준 라이브러리 전용 HTTP 서버 + Cloudflare Tunnel |
+| **서버** | 라즈베리파이4 8GB(Raspberry Pi OS Lite 64-bit)의 Python 표준 라이브러리 전용 HTTP 서버 + Cloudflare Tunnel (2026-12 집 PC에서 이전) |
 | **외부 연동** | Android Calendar, MediaSession/Spotify, CameraX(부재중 방범), 서울시 버스·지하철·TAGO, Open-Meteo |
-| **규모** | Kotlin 약 27,500줄 / 39파일 · Python(홈서버) 약 5,600줄 · debug APK 약 8.9MiB(arm64-v8a) |
+| **규모** | Kotlin 약 27,500줄 / 39파일 · Python(홈서버) 약 7,500줄 · debug APK 약 8.9MiB(arm64-v8a) |
 
 > ⚠️ **이 앱은 개인 데이터를 다룹니다.** 실제로 쓰려면 잔고·일정이 들어가므로, 주소와 토큰은 절대 저장소에 올리지 마세요. 이 저장소의 모든 예시 값은 가짜입니다. → [4장](#4-환경변수--보안-구조)
 
@@ -66,7 +67,7 @@ _부트로더 우회 → 커스텀 ROM → 네이티브 앱 → 집 PC 홈서버
 | 탭 | 내용 | 설계 포인트 |
 | --- | --- | --- |
 | **홈** | 초 단위 시계, 히어로 상태(서버 연결·갱신 상태), **오늘 날씨**(최고/최저·강수확률·우산 배지·오전/오후/밤 요약) | 아무것도 안 해도 "지금 몇 시인지, 오늘 우산이 필요한지"가 보여야 한다 |
-| **일정** | D-Day, 원격 일정 + 기기 캘린더 일정 병합, `＋ 일정` 등록, 내 D-Day 추가·삭제 | 읽기 전용이 아니라 **앱에서 바로 등록**할 수 있어야 실제로 쓴다 |
+| **일정** | 원격 일정 + 기기 캘린더 일정 병합(최대 15건, 지난 일정·중복 자동 숨김), `＋ 일정` 등록 | 읽기 전용이 아니라 **앱에서 바로 등록**할 수 있어야 실제로 쓴다 |
 | **이동** | 다음 일정 기반 **이동 브리핑**(출발까지 남은 시간 + 실시간 도착), **자동 기상 알람**, 자주 타는 정류장·노선 | 캘린더 제목·장소 키워드로 정류장을 자동 매칭 |
 | **돈** | 핵심 현황 카드(잔고 요약 등 서버가 내려주는 값) | 민감한 원장은 두지 않고 **요약만** 표시 |
 | **감시·음악** | 부재중 방범 CCTV(최근 3건 + 전체화면 상세 + **온디맨드 라이브 보기**), 감지 시 **ntfy 푸시**, 집 PC 상태 카드(화면 끄기·재부팅), 지금 재생 중·최애곡·재생 제어 | 카메라는 감시 중에만 켠다. 라이브는 요청이 있을 때만 프레임을 받는다 |
@@ -94,11 +95,15 @@ flowchart LR
         APP <--> CCTV
     end
 
-    subgraph HOME["🏠 집 PC · Python 홈서버"]
+    subgraph HOME["🍓 라즈베리파이4 8GB · Python 홈서버"]
         direction TB
         API["server.py<br/>:8787 (표준 라이브러리만)"]
+        DASH["pi_dash.py<br/>/dash · /api/dash (실시간 통계)"]
+        BRIDGE["homepc_bridge.py<br/>/api/pc/* → ssh homepc"]
         JSON[("data/status.json<br/>원자적 쓰기")]
         API <--> JSON
+        API <--> DASH
+        API <--> BRIDGE
     end
 
     TUN["☁️ Cloudflare Tunnel<br/>trycloudflare.com (HTTPS)"]
@@ -115,9 +120,13 @@ flowchart LR
     APP --> TR
     APP --> SP
 
-    PC["💻 PC / 브라우저 · 자동화"]
+    PC["💻 집 PC · 브라우저 자동화"]
     PC -->|"POST · PATCH<br/>Bearer 토큰"| TUN
     PC -->|"원격 브리지<br/>파일·명령·화면"| TUN
+    BRIDGE -->|"SSH · PowerShell<br/>상태·화면 끄기·재부팅"| PC
+
+    PAGES["🌐 chorong0130.github.io/dash/<br/>GitHub Pages 대시보드 UI"]
+    PAGES -->|"GET /api/dash<br/>CORS 허용"| TUN
 ```
 
 | 결정 | 이유 |
@@ -127,7 +136,15 @@ flowchart LR
 | 쓰기는 **Bearer 토큰이 필요한 POST/PATCH** | 읽기는 공개, 쓰기는 인증으로 분리 |
 | 원격 제어는 **안전 모드가 기본** | 집 PC를 밖에서 다루려면 허용 폴더·명령을 미리 좁혀 둔 상태에서만 열림(`allow_shell: false`) |
 | 터널은 **Cloudflare Quick Tunnel** | 공유기 포트포워딩 없이 HTTPS 확보, 도메인·인증서 비용 0 |
+| 홈서버는 **라즈베리파이4 8GB**로 이전(2026-12) | 집 PC를 상시 켜 두기 | 24시간 저전력 상시 가동. 집 PC를 꺼도 관제탑·터널이 살아 있고, 집 PC 제어는 `homepc_bridge.py`가 `ssh homepc`로 중계 |
 | 앱은 **HTTPS만 허용** | 평문 HTTP는 코드와 `network_security_config` 양쪽에서 차단. 예외는 서울시 API 2곳과 (설정한 경우) 집 LAN IP뿐 |
+
+### 1.4 최근 변경 사항 (v1.2.x)
+
+| 버전 | 날짜 | 변경 |
+| --- | --- | --- |
+| **v1.2.2** | 2026-12-18 | **집 와이파이 자동 보고** — 폰에서만 도는 포그라운드 서비스 `HomeWifiService`가 Wi-Fi 연결을 감지하면 ① `DESK_LAN_URLS`의 LAN 주소로 `/health`가 200이면(집 LAN에 있다는 뜻) 또는 ② `DESK_HOME_SSID`와 연결된 Wi-Fi 이름이 같으면(정밀 위치 권한이 이미 허용된 경우) `/api/status`에 `phone_at_home=true`를 자동으로 보고합니다. 부재중 방범 감시는 `phone_at_home`이 참이면 켜지지 않습니다. **연결이 끊길 때(외출)는 보고하지 않습니다.** `DESK_LAN_URLS`(쉼표 구분 LAN 주소 목록) 키도 추가했습니다. 실제 Wi-Fi 이름·토큰은 `local.properties`에만 둡니다. |
+| **v1.2.1** | 2026-12-17 | **일정 탭 정리** — 맨 위 **D-Day UI를 제거**하고(내 D-Day 추가·삭제 버튼 포함, `ddays` 데이터 파싱은 유지), 표시 상한을 **15건**으로 정했습니다. 당일 종료 시각이 지난 일정은 그 시각에 즉시 숨기고, 같은 날 같은 제목의 서버·기기 일정 중복을 제거합니다. |
 
 ---
 
@@ -376,7 +393,9 @@ cp server/data/status.example.json server/data/status.json
 | --- | --- | --- |
 | `DESK_SERVER_URL` | 선택 | 관제탑이 `status.json`을 당겨올 기본 HTTPS 주소(터널 주소). 비우면 앱 설정 화면에서 입력 |
 | `DESK_API_TOKEN` | 선택 | 홈서버 `config.json`의 `api_token`과 같은 값. 비우면 읽기만(인증 헤더 없음) |
-| `DESK_LAN_URL` | 선택 | `http://192.168.0.10:8787` 형태의 집 PC LAN 주소. 설정하면 같은 와이파이에서 터널보다 빠르게 붙고, **이 호스트만 평문 HTTP 예외로 자동 등록**됩니다 |
+| `DESK_LAN_URL` | 선택 | `http://192.168.0.10:8787` 형태의 집 LAN 주소. 설정하면 같은 와이파이에서 터널보다 빠르게 붙고, **이 호스트만 평문 HTTP 예외로 자동 등록**됩니다 |
+| `DESK_LAN_URLS` | 선택 | 쉼표로 구분한 집 LAN 주소 목록(순서대로 검사). 각 호스트에 HTTP 예외가 생기고, v1.2.2 `HomeWifiService`가 집 LAN인지 확인할 때도 이 목록을 씁니다(자동 보고에는 `DESK_API_TOKEN` 필요) |
+| `DESK_HOME_SSID` | 선택 | 집 Wi-Fi 이름. 비우면 SSID 보조 판정을 끕니다. LAN 확인에 실패하고 정밀 위치 권한이 이미 허용된 경우에만 이름을 비교해 HTTPS로 귀가(`phone_at_home=true`)를 보고합니다. 실제 이름은 `local.properties`에만 입력 |
 | `DESK_NTFY_TOPIC` | 선택 | 홈서버가 새 터널 주소를 알려 주는 ntfy 토픽. 앱이 여기서 최신 주소를 찾아 폴백 |
 | `DESK_NTFY_HOST` | 선택 | ntfy 메시지 중 어느 PC의 보고를 우선할지(호스트 이름) |
 | `PUBLIC_DATA_API_KEY` | 선택 | 공공데이터포털 인증키(버스 도착정보·서울 버스) |
@@ -392,9 +411,13 @@ buildConfigField("String", "DEFAULT_SERVER_URL",
     buildConfigString("DESK_SERVER_URL"))
 ```
 
-`network_security_config.xml`도 같은 방식으로 **빌드 시 생성**됩니다. 공개 저장소에는 IP가 없고, 각자 `DESK_LAN_URL`에 적은 호스트만 예외로 들어갑니다.
+`network_security_config.xml`도 같은 방식으로 **빌드 시 생성**됩니다. 공개 저장소에는 IP가 없고, 각자 `DESK_LAN_URL`·`DESK_LAN_URLS`에 적은 호스트만 예외로 들어갑니다.
 
-### 3-3. 홈서버 띄우기 (집 PC)
+### 3-3. 홈서버 띄우기
+
+**2026-12부터는 라즈베리파이4 8GB(Raspberry Pi OS Lite 64-bit)가 홈서버입니다.** 작업 폴더는 `/home/pi/pickle-home-server/`, 서비스는 `systemd`(`pickle-home-server.service`·`pickle-tunnel.service`)로 부팅 때 자동으로 뜹니다. 설치·복구 절차와 환경변수는 [home-server/raspberry-pi/README.md](home-server/raspberry-pi/README.md), 유닛·터널 보고 스크립트 템플릿은 `home-server/raspberry-pi/`에 있습니다(→ [3-9](#39-라즈베리파이4-8gb-홈서버로-이전)).
+
+집 PC(Windows)에서 직접 띄우려면 같은 `server/` 폴더를 그대로 쓰면 됩니다.
 
 ```bat
 :: 1) 서버 실행 (Python 3.8+ 필요)
@@ -408,7 +431,7 @@ server\start-tunnel.bat
 
 - **첫 실행 시 API 토큰이 자동 생성**되어 `server/config.json`에 저장되고 콘솔에 한 번 출력됩니다. 이 값이 `DESK_API_TOKEN`입니다.
 - `server/data/status.json`이 없으면 서버가 **예시 데이터를 자동 생성**합니다.
-- 터널 주소는 cloudflared가 재시작될 때마다 바뀝니다. 주소가 자주 바뀌는 게 싫으면 [home-server/README.md](home-server/README.md)의 무인 실행 + ntfy 자동 보고 세팅을 참고하세요.
+- 터널 주소는 cloudflared가 재시작될 때마다 바뀝니다. 주소가 자주 바뀌는 게 싫으면 [home-server/README.md](home-server/README.md)(집 PC) 또는 [home-server/raspberry-pi/README.md](home-server/raspberry-pi/README.md)(라파4)의 무인 실행 + ntfy 자동 보고 세팅을 참고하세요.
 
 ### 3-4. 내 데이터 넣기 (`status.json`)
 
@@ -547,6 +570,43 @@ adb shell am start -n com.suin.pickledesk/.MainActivity
 - [ ] `adb install -r` 후 실기에서 5탭 확인
 - [ ] 앱 설정 화면에서 대중교통 API 키 입력 → 이동 탭에서 실시간 도착 확인
 
+### 3-9. 라즈베리파이4 8GB 홈서버로 이전
+
+2026-12-18부터 관제탑 홈서버는 집 PC 대신 **라즈베리파이4 8GB**(Raspberry Pi OS Lite 64-bit, `aarch64`)에서 돕니다. 집 PC(`cloudflared`·`python`)는 내리고, 집 PC 제어만 라파4가 SSH로 중계합니다.
+
+**무엇이 바뀌었나**
+
+| 항목 | 이전 전 (집 PC) | 이전 후 (라파4) |
+| --- | --- | --- |
+| 서버 실행 | `start-server.bat`·`start-hidden.ps1` | `systemd` 유닛 `pickle-home-server.service` (`python3 -u server.py`, `:8787`, `Restart=always`) |
+| 터널 + 주소 보고 | `start-tunnel.bat` + `start-hidden.ps1`(PowerShell) | `pickle-tunnel.service`(cloudflared `--metrics 127.0.0.1:20241`) + `report-tunnel.sh`(bash, ntfy 보고) |
+| 실시간 대시보드 | 없음 | `pi_dash.py` — `/dash`(HTML), `/api/dash`(JSON) |
+| 집 PC 카드 | 서버가 곧 집 PC | `homepc_bridge.py` — `/api/pc/*` 요청을 `ssh homepc` → PowerShell로 집 PC에 전달 |
+| 외부 대시보드 UI | 없음 | GitHub Pages `https://chorong0130.github.io/dash/` → `/api/dash`를 CORS로 폴링 |
+
+**`pi_dash.py` — `/dash`, `/api/dash`**
+
+- CPU 온도(`vcgencmd`, 실패 시 `thermal_zone0`)·CPU 사용률(`/proc/stat` diff)·RAM·스왑·디스크·업타임·네트워크 속도(`wlan0`/`eth0`/`wg0` diff)·서비스 상태·AdGuard 통계를 모아 JSON으로 돌려주고, 같은 값을 2초/5초 간격으로 그리는 자체 완결 HTML을 `/dash`로 제공합니다(외부 CDN 없음).
+- 서비스 타일: `AdGuardHome`, `WireGuard`(`wg-quick@wg0`), `zapret`, `관제탑 서버`(`pickle-home-server`), `터널`(`pickle-tunnel`).
+- 두 경로 모두 인증 없이 열리지만 토큰·비밀번호·파일 경로·명령 출력은 담지 않습니다. `/api/dash`만 `Access-Control-Allow-Origin: https://chorong0130.github.io`로 CORS를 열고(`OPTIONS` → 204), 나머지 `/api/*`의 인증·`*` CORS는 그대로입니다.
+- AdGuard 통계는 환경변수 `ADGUARD_URL`·`ADGUARD_USER`·`ADGUARD_PASS`가 있을 때만 `/control/stats`를 읽어 표시합니다. 비밀값은 유닛이 아니라 `systemctl edit` 드롭인에만 둡니다.
+
+**`homepc_bridge.py` — 집 PC 카드 되살리기**
+
+- Linux에서 `/api/pc/status`·`/api/pc/monitor/off`·`/api/pc/restart`가 들어오면 `ssh -o BatchMode=yes homepc "powershell -NoProfile -NonInteractive -EncodedCommand ..."`로 집 PC 상태를 읽거나 화면을 끄고 재부팅합니다. Windows에서 돌 때는 기존 로컬 처리 그대로입니다.
+- 라파4 `~/.ssh/config`에 `Host homepc`(주소·사용자·키)를 두고 키 인증으로 접속합니다. 재부팅은 `confirm: "RESTART"`와 `dryRun: false`가 있어야만 실행됩니다.
+- 응답의 호스트명은 환경변수 `HOME_PC_HOST`(기본 `DESKTOP-EXAMPLE`)를 따릅니다.
+
+**복구 순서(요약)** — 자세한 명령은 [home-server/raspberry-pi/README.md](home-server/raspberry-pi/README.md)
+
+1. Raspberry Pi Imager로 Raspberry Pi OS Lite 64-bit 굽기(SSH·사용자 `pi`·Wi-Fi 사전 설정) → `ssh pi@<라파4 IP>`
+2. `/usr/local/bin/cloudflared`(arm64) 설치
+3. `server/`의 서버 코드(`server.py`, `pi_dash.py`, `homepc_bridge.py`, `remote_api.py`, `cctv_notify.py`, `commands.json`)와 `home-server/raspberry-pi/`의 유닛 2개·`report-tunnel.sh.example`을 `/home/pi/pickle-home-server/`로 복사
+4. 백업에서 비밀값 복원 — `config.json`의 `api_token`(또는 `.env`의 `API_TOKEN`), `data/status.json`, `cctv/`
+5. `report-tunnel.sh.example` → `report-tunnel.sh` 복사, `<YOUR_NTFY_TOPIC>`을 자기 토픽으로 바꾸고 `chmod +x`
+6. `sudo cp *.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now pickle-home-server pickle-tunnel`
+7. `/health`·`/api/dash`·`/dash` 확인, `tunnel-url.txt`의 새 주소가 ntfy로 오는지 확인
+
 ---
 
 ## 4. 환경변수 & 보안 구조
@@ -559,6 +619,7 @@ adb shell am start -n com.suin.pickledesk/.MainActivity
 | 대중교통·Spotify API 키 | `local.properties` → `BuildConfig`, 또는 앱 설정(SharedPreferences) | ❌ |
 | 홈서버 API 토큰 원본 | `server/config.json` 또는 `server/.env` | ❌ |
 | 실제 관제탑 데이터(잔고·일정) | `server/data/status.json` | ❌ (`status.example.json`만 커밋) |
+| 라파4 시스템 환경변수(AdGuard 계정 `ADGUARD_USER`·`ADGUARD_PASS`, `HOME_PC_HOST`) | systemd 드롭인(`systemctl edit`, `chmod 600`) | ❌ |
 | 터널 주소·PC 이름·폴더 경로 | `home-server/tunnels.json` | ❌ (`tunnels.example.json`만 커밋) |
 | 평문 HTTP 예외 호스트 | 빌드 시 생성되는 `network_security_config.xml` | ❌ (생성물) |
 | 예시 값 | `*.example.*`, `README.md` | ✅ (전부 가짜 값) |
@@ -600,10 +661,11 @@ git push --force origin main
 ### 4-4. 이 앱의 보안 설계
 
 - **읽기 API는 공개**입니다. 터널 주소를 아는 사람은 토큰 없이 `status.json`을 볼 수 있습니다. 그래서 실제 데이터에는 잔고 **요약**만 넣고, 계좌번호·비밀번호·주민등록번호는 넣지 않는 것을 전제로 했습니다. (원격 브리지 API는 토큰 없이는 전부 거부됩니다.)
+- **실시간 대시보드(`/dash`, `/api/dash`)도 인증 없이 열리지만** 토큰·비밀번호·파일 경로·명령 출력 없이 온도·CPU·RAM·트래픽·서비스 상태 수치만 돌려줍니다. `/api/dash`의 CORS는 `https://chorong0130.github.io` 하나에만 열려 있습니다.
 - **쓰기 API는 Bearer 토큰** + `hmac.compare_digest` 상수 시간 비교.
 - **원격 브리지 기본값은 안전 모드**: 허용 폴더 밖으로 나가지 못하고, `commands.json`에 등록된 명령만 `shell=False`로 실행합니다. 임의 쉘(`/api/shell`)은 `allow_shell: true`를 직접 켜야 열립니다. **이 토큰은 곧 PC 제어권**이니 자유 실행 모드는 신뢰할 수 있는 네트워크에서 짧게만 쓰세요.
 - **평문 HTTP 차단**: 앱은 HTTPS만 허용하고, 예외는 서울시 API 2개 호스트와 (설정한 경우) 집 LAN IP뿐입니다.
-- **카메라**: 부재중 방범 감시 중 움직임이 감지될 때만 JPEG 1장을 집 PC로 보냅니다(외부 클라우드 없음).
+- **카메라**: 부재중 방범 감시 중 움직임이 감지될 때만 JPEG 1장을 홈서버(라파4)로 보냅니다(외부 클라우드 없음).
 - **Quick Tunnel 주소는 재시작하면 바뀝니다.** 상시 운영에는 정식 Cloudflare Tunnel + 도메인이 맞습니다.
 
 **AI에게 코드를 받았다면, 커밋 전에 이 한 줄을 습관으로:**
@@ -641,7 +703,7 @@ git grep -nE "https?://|token|key|@|192\.168" -- . | grep -v example
 | OkHttp/Retrofit/Hilt/Room 미사용 | 표준 라이브러리 도입 | APK 크기와 의존성 최소화. HTTP는 `HttpURLConnection`, JSON은 `org.json`, 상태는 Compose `StateFlow`로 충분 |
 | 앱의 상태 URL은 **HTTPS만** | HTTP 허용 | 값에 잔고·일정이 들어가므로 평문 전송을 코드 수준에서 차단 |
 | 체크 상태는 기기 로컬 저장 | 서버에 즉시 쓰기 | 네트워크 단절 시에도 조작이 즉시 반영. 서버 갱신은 토큰을 가진 쪽(PC·자동화)이 담당 |
-| 서버는 표준 라이브러리만 | FastAPI/Flask | 집 PC에 런타임을 하나 더 관리하지 않기 위해. API가 5개뿐이라 프레임워크 이득이 없음 |
+| 서버는 표준 라이브러리만 | FastAPI/Flask | 홈서버에 런타임을 하나 더 관리하지 않기 위해. 라즈베리파이4에서도 `apt install` 없이 그대로 돕니다 |
 
 ---
 
@@ -651,7 +713,9 @@ git grep -nE "https?://|token|key|@|192\.168" -- . | grep -v example
 | --- | --- | --- | --- |
 | GET | `/status.json`, `/api/status` | 불필요 | 관제탑 전체 데이터 조회 |
 | GET | `/health` | 불필요 | 서버 상태·갱신 시각 |
-| POST | `/api/status` | Bearer | 전체 데이터 교체 |
+| GET | `/dash`, `/api/dash` | 불필요 (`/api/dash`는 CORS `https://chorong0130.github.io` 한정) | 라파4 실시간 대시보드 HTML·통계 JSON(`pi_dash.py`, `Cache-Control: no-store`) |
+| POST | `/api/status` | Bearer | 전체 데이터 교체 (`phone_at_home` 귀가 보고 포함) |
+| POST | `/api/pc/status`, `/api/pc/monitor/off`, `/api/pc/restart` | Bearer | 집 PC 상태·화면 끄기·재시작. Linux(라파4)에서는 `homepc_bridge.py`가 `ssh homepc`로 중계(Windows에서는 로컬 처리) |
 | PATCH | `/api/checklist` | Bearer | 체크리스트 항목만 수정(`checked`/`toggle`) |
 | GET | `/api/system` | Bearer | PC 상태(OS·CPU·메모리·디스크·가동 시간) |
 | GET | `/api/files`, `/api/file` | Bearer | 허용 폴더 내 목록·읽기 |
@@ -685,7 +749,8 @@ pickle-desk-app/
 │   │   │   ├── ServerResolver.kt        서버 후보 탐색(설정→LAN→캐시→ntfy)
 │   │   │   ├── WeatherRepository.kt     Open-Meteo
 │   │   │   ├── CalendarRepository.kt    Instances 조회·Events 삽입
-│   │   │   ├── CustomItemsRepository.kt 내 D-Day 영구 저장
+│   │   │   ├── CustomItemsRepository.kt 내 D-Day 영구 저장(v1.2.1에서 UI 제거)
+│   │   │   ├── HomeWifiService.kt       집 Wi-Fi 감지 → phone_at_home 자동 보고(v1.2.2, 폰 전용)
 │   │   │   ├── TransitRepository.kt     버스·지하철·TAGO·일정 매칭
 │   │   │   ├── WakeAlarmScheduler.kt    기상 시각 계산·단일 알람 예약·상태
 │   │   │   ├── WakeAlarmPlanner.kt      어떤 일정을 잡을지 계산·재예약
@@ -698,18 +763,25 @@ pickle-desk-app/
 │   │   └── ui/                          Dashboard·Calendar·Transit·WakeAlarm·Cctv·Settings
 │   ├── assets/status.example.json       내장 기본 데이터(BUILT-IN)
 │   └── res/                             색·문자열·아이콘
-├── server/                              집 PC 홈서버 (Python 표준 라이브러리만)
-│   ├── server.py                        :8787 · 관제탑 API + 원격 API 라우팅·인증
+├── server/                              홈서버 (Python 표준 라이브러리만 · 라파4/집 PC 공용)
+│   ├── server.py                        :8787 · 관제탑 API + 원격 API 라우팅·인증 + /dash, /api/dash
+│   ├── pi_dash.py                       라파4 실시간 대시보드 통계·HTML (/api/dash, /dash)
+│   ├── homepc_bridge.py                 Linux에서 /api/pc/* → ssh homepc 브리지
 │   ├── remote_api.py                    원격 PC 브리지(상태·파일·명령·화면)
+│   ├── cctv_notify.py                   CCTV 감지 ntfy 알림
 │   ├── commands.json                    실행 허용 명령 화이트리스트
-│   ├── start-server.bat                 Python 확인 → 서버 실행
-│   ├── start-tunnel.bat                 cloudflared Quick Tunnel 실행
+│   ├── start-server.bat                 Python 확인 → 서버 실행(Windows)
+│   ├── start-tunnel.bat                 cloudflared Quick Tunnel 실행(Windows)
 │   ├── .env.example                     API_TOKEN 예시
 │   ├── data/status.example.json         예시 데이터(없으면 서버가 자동 생성)
 │   └── README.md                        실행·API·원격 브리지 문서
 ├── home-server/                         무인 실행 + ntfy 자동 보고 (선택)
-│   ├── start-hidden.ps1 / switch-live.ps1
-│   └── tunnels.example.json
+│   ├── start-hidden.ps1 / switch-live.ps1 / tunnels.example.json   집 PC(Windows)
+│   └── raspberry-pi/                    라파4 8GB 복구 세트
+│       ├── pickle-home-server.service   :8787 systemd 유닛
+│       ├── pickle-tunnel.service        cloudflared quick tunnel + report-tunnel.sh
+│       ├── report-tunnel.sh.example     ntfy 주소 보고 스크립트(<YOUR_NTFY_TOPIC> 치환용)
+│       └── README.md                    라파4 설치·복구·환경변수
 ├── local.properties.example             주소·토큰·API 키 예시
 └── README.md
 ```
@@ -720,8 +792,8 @@ pickle-desk-app/
 
 **솔직한 한계**
 
-- 서버의 **읽기 API는 공개**입니다(터널 주소를 아는 사람). 그래서 실제 데이터에는 민감 정보를 넣지 않는 전제로 설계했습니다.
-- **Quick Tunnel 주소는 재시작하면 바뀝니다.** 앱은 캐시·ntfy로 폴백하지만, 상시 운영에는 정식 터널 + 도메인이 필요합니다.
+- 서버의 **읽기 API는 공개**입니다(터널 주소를 아는 사람). 그래서 실제 데이터에는 민감 정보를 넣지 않는 전제로 설계했습니다. 실시간 대시보드(`/dash`, `/api/dash`)도 인증 없이 열리지만 시스템 수치만 담습니다.
+- **Quick Tunnel 주소는 재시작하면 바뀝니다.** 앱은 캐시·ntfy로 폴백하지만, 상시 운영에는 정식 터널 + 도메인이 필요합니다. 라파4에서도 `report-tunnel.sh`가 새 주소를 ntfy로 보고합니다.
 - 체크 상태는 **기기 로컬**에 있어 서버·다른 기기와 자동으로 합쳐지지 않습니다.
 - 부재중 방범은 **블루투스 연결 상태**로 판단하므로, 폰 배터리가 나가도 감시가 시작됩니다.
 - 실기기 상시 운영 시 **발열·번인**은 장기 관찰이 필요한 영역입니다.

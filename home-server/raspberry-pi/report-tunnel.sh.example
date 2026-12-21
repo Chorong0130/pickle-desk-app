@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# 피클 관제탑 홈서버(라즈베리파이 4) · Cloudflare quick tunnel 주소 보고 스크립트
+#  - cloudflared metrics(127.0.0.1:20241) /quicktunnel 에서 현재 터널 hostname을 읽고
+#  - 공개 /health 가 200 인지 확인한 뒤 tunnel-url.txt · tunnel-report.json 저장
+#  - ntfy.sh 토픽으로 새 주소를 알림 (집 PC start-hidden.ps1 과 같은 형식)
+
+set -u
+
+ROOT="/home/pi/pickle-home-server"
+METRICS_URL="http://127.0.0.1:20241/quicktunnel"
+LOG_FILE="$ROOT/tunnel.log"
+URL_FILE="$ROOT/tunnel-url.txt"
+STATE_FILE="$ROOT/tunnel-report.json"
+NTFY_SERVER="https://ntfy.sh"
+NTFY_TOPIC="<YOUR_NTFY_TOPIC>"   # 추측 불가능한 임의의 ntfy 토픽 이름으로 바꿔서 복사하세요 (예: pickle_tun_desktop_<32자리 hex>)
+HOST_NAME="$(hostname)"
+
+log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] report-tunnel: $*"; }
+
+url=""
+
+# 1) metrics 엔드포인트에서 현재 터널 주소를 기다린다 (최대 60초)
+for _ in $(seq 1 30); do
+    host="$(curl -sS -m 3 "$METRICS_URL" 2>/dev/null | sed -n 's/.*"hostname"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+    if [ -n "$host" ]; then
+        url="https://$host"
+        break
+    fi
+    sleep 2
+done
+
+# 2) 실패하면 tunnel.log 의 마지막 trycloudflare 주소로 대체
+if [ -z "$url" ] && [ -f "$LOG_FILE" ]; then
+    found="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG_FILE" 2>/dev/null | tail -n 1)"
+    if [ -n "$found" ]; then
+        url="$found"
+    fi
+fi
+
+if [ -z "$url" ]; then
+    log "tunnel 주소를 찾지 못했습니다"
+    exit 1
+fi
+
+# 3) 공개 /health 가 200 을 줄 때까지 확인 (최대 60초)
+healthy=0
+for _ in $(seq 1 20); do
+    code="$(curl -sS -m 8 -o /dev/null -w '%{http_code}' "$url/health" 2>/dev/null || true)"
+    if [ "$code" = "200" ]; then
+        healthy=1
+        break
+    fi
+    sleep 3
+done
+
+if [ "$healthy" != "1" ]; then
+    log "$url 이 /health 200 에 응답하지 않습니다"
+    exit 1
+fi
+
+url="${url%/}"
+printf '%s' "$url" > "$URL_FILE"
+log "url: $url answered /health 200"
+
+# 4) 30분 안에 같은 주소를 이미 보고했으면 ntfy 는 건너뛴다
+now_epoch="$(date +%s)"
+should_report=1
+if [ -f "$STATE_FILE" ]; then
+    prev_url="$(sed -n 's/.*"url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$STATE_FILE" | head -n 1)"
+    prev_epoch="$(sed -n 's/.*"reported_epoch"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' "$STATE_FILE" | head -n 1)"
+    if [ -n "$prev_url" ] && [ "$prev_url" = "$url" ] && [ -n "$prev_epoch" ]; then
+        if [ $((now_epoch - prev_epoch)) -lt 1800 ]; then
+            should_report=0
+        fi
+    fi
+fi
+
+if [ "$should_report" != "1" ]; then
+    log "같은 주소를 30분 안에 이미 보고했습니다. ntfy 생략"
+    exit 0
+fi
+
+message="$(printf 'host: %s\nport: 8787\ntime: %s KST\nurl: %s\n' "$HOST_NAME" "$(date '+%Y-%m-%d %H:%M:%S')" "$url")"
+sent=0
+for attempt in 1 2 3; do
+    if curl -sS -m 20 -o /dev/null -X POST "$NTFY_SERVER/$NTFY_TOPIC" \
+        -H "Title: pickle-home-server $HOST_NAME" \
+        -H "Tags: computer" \
+        -H "Content-Type: text/plain; charset=utf-8" \
+        --data-binary "$message" 2>/dev/null; then
+        sent=1
+        break
+    fi
+    log "ntfy 전송 시도 $attempt 실패"
+    sleep 15
+done
+
+if [ "$sent" = "1" ]; then
+    printf '{"url":"%s","reported_at":"%s","host":"%s","port":8787,"reported_epoch":%s}\n' \
+        "$url" "$(date '+%Y-%m-%dT%H:%M:%S%:z')" "$HOST_NAME" "$now_epoch" > "$STATE_FILE"
+    log "posted URL of $HOST_NAME to ntfy"
+else
+    log "ntfy 에 보고하지 못했습니다"
+    exit 1
+fi

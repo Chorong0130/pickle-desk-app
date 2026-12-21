@@ -21,7 +21,10 @@ pip install, Node.js, 별도의 데이터베이스는 필요하지 않습니다.
 
     pickle-home-server/
     ├── server.py
+    ├── pi_dash.py          (라파4 실시간 대시보드 통계·HTML: /dash, /api/dash)
+    ├── homepc_bridge.py    (Linux에서 /api/pc/* → ssh homepc 브리지)
     ├── remote_api.py
+    ├── cctv_notify.py      (CCTV 감지 ntfy 알림)
     ├── commands.json
     ├── start-server.bat
     ├── start-tunnel.bat
@@ -178,7 +181,17 @@ Cloudflare Tunnel을 사용하기 위해 공유기의 포트포워딩을 설정�
 원격 PC 브리지 API(`/api/info`, `/api/system`, `/api/files`, `/api/file`, `/api/run`,
 `/api/shell`, `/api/screenshot`)는 **전부 토큰이 필요**하며 15장에서 설명합니다.
 
-모든 응답은 CORS를 지원합니다.
+모든 응답은 CORS를 지원합니다. (예외: `/api/dash`는 허용 Origin을 `https://chorong0130.github.io` 하나로 좁헔습니다. 아래 6.1 참고)
+
+### 6.1 라즈베리파이4 홈서버 확장 (2026-12)
+
+서버가 Linux(라즈베리파이4 8GB, Raspberry Pi OS Lite 64-bit)에서 돌 때를 위한 추가 모듈과 라우트입니다. Windows에서는 기존 동작이 그대로 유지됩니다.
+
+- `pi_dash.py` — `GET /dash`(자체 완결 HTML)와 `GET /api/dash`(JSON)로 CPU 온도·사용률, RAM·스왑, 디스크, 업타임, 네트워크 속도, systemd 서버스 5종(`AdGuardHome`, `wg-quick@wg0`, `zapret`, `pickle-home-server`, `pickle-tunnel`) 상태, AdGuard Home 통계를 제공합니다. 두 경로 모두 토큰 없이 열리지만 민감 정보는 담지 않습니다.
+- `/api/dash` CORS — 이 경로와 `OPTIONS /api/dash`에만 `Access-Control-Allow-Origin: https://chorong0130.github.io`(Vary: Origin, GET·OPTIONS, Content-Type)를 적용합니다. 다른 `/api/*`의 인증과 `*` CORS는 바뀌지 않습니다.
+- AdGuard Home 통계 — 환경변수 `ADGUARD_URL`(기본 `http://127.0.0.1`)·`ADGUARD_USER`·`ADGUARD_PASS`가 모두 있을 때만 `/control/stats`를 호출합니다. `pi_dash.py`와 `homepc_bridge.py`는 `.env`가 아니라 **프로세스 환경변수**(`os.environ`)를 읽으므로, 라파4에서는 `sudo systemctl edit pickle-home-server` 드롭인(`chmod 600`)에 넣으세요.
+- `homepc_bridge.py` — Linux에서 `POST /api/pc/status`·`/api/pc/monitor/off`·`/api/pc/restart`(Bearer)가 들어오면 `ssh -o BatchMode=yes homepc "powershell -NoProfile -NonInteractive -EncodedCommand …"`로 집 PC를 원격 조회·제어합니다. 표시 호스트명은 `HOME_PC_HOST`(기본 `DESKTOP-EXAMPLE`). 라파4의 `~/.ssh/config`에 `Host homepc` 항목(키 인증)이 있어야 합니다.
+- systemd 유닛과 터널 주소 보고 스크립트(`report-tunnel.sh.example`)는 `home-server/raspberry-pi/`에 있고, 설치·복구 절차는 [`home-server/raspberry-pi/README.md`](../home-server/raspberry-pi/README.md)에 정리했습니다.
 
 데이터 응답은 캐시되지 않도록 설정되어 있습니다.
 

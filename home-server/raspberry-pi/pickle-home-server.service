@@ -1,0 +1,22 @@
+[Unit]
+Description=Pickle Home Server (pickle-desk dashboard API, port 8787)
+Documentation=file:///home/pi/pickle-home-server/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/pickle-home-server
+Environment=PYTHONUNBUFFERED=1
+Environment=PORT=8787
+ExecStart=/usr/bin/python3 -u server.py
+Restart=always
+RestartSec=3
+TimeoutStopSec=10
+StandardOutput=append:/home/pi/pickle-home-server/server.out.log
+StandardError=append:/home/pi/pickle-home-server/server.err.log
+
+[Install]
+WantedBy=multi-user.target

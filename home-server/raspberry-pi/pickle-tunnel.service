@@ -1,0 +1,20 @@
+[Unit]
+Description=Cloudflare Quick Tunnel for Pickle Home Server (127.0.0.1:8787)
+Wants=network-online.target pickle-home-server.service
+After=network-online.target pickle-home-server.service
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/pickle-home-server
+ExecStart=/usr/local/bin/cloudflared tunnel --url http://127.0.0.1:8787 --logfile /home/pi/pickle-home-server/tunnel.log --loglevel info --metrics 127.0.0.1:20241
+ExecStartPost=/bin/sh -c '/home/pi/pickle-home-server/report-tunnel.sh >> /home/pi/pickle-home-server/tunnel-report.log 2>&1 &'
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+StandardOutput=append:/home/pi/pickle-home-server/cloudflared.out.log
+StandardError=append:/home/pi/pickle-home-server/cloudflared.err.log
+
+[Install]
+WantedBy=multi-user.target

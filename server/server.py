@@ -45,6 +45,14 @@ except ImportError:  # pragma: no cover - 선택 모듈
             self.message = str(message)
 
 
+# 라파4 실시간 대시보드 통계 모듈(분리). 없으면 /dash는 비활성.
+try:
+    from pi_dash import DASH_HTML, get_dash_stats
+except Exception:  # pragma: no cover - 선택 모듈
+    DASH_HTML = None
+    get_dash_stats = None
+
+
 BASE_DIR = Path(__file__).resolve().parent
 
 DATA_DIR = BASE_DIR / "data"
@@ -2362,6 +2370,28 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
     def end_headers(self):
         """모든 HTTP 응답에 공통 CORS 헤더를 추가한다."""
 
+        # /api/dash 전용 CORS. 이 요청에만 특정 Origin을 허용하고 나머지 경로는 기존 그대로 둔다.
+        if getattr(self, "_dash_cors_only", False):
+            self._dash_cors_only = False
+            self.send_header(
+                "Access-Control-Allow-Origin",
+                "https://chorong0130.github.io"
+            )
+            self.send_header(
+                "Vary",
+                "Origin"
+            )
+            self.send_header(
+                "Access-Control-Allow-Methods",
+                "GET, OPTIONS"
+            )
+            self.send_header(
+                "Access-Control-Allow-Headers",
+                "Content-Type"
+            )
+            super().end_headers()
+            return
+
         self.send_header(
             "Access-Control-Allow-Origin",
             "*"
@@ -2926,12 +2956,21 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
         # ----------------------------------------------------
 
         if path == "/api/pc/status":
+            if platform.system() != "Windows":
+                import homepc_bridge
+                return homepc_bridge.pc_status_remote()
             return pc_status()
 
         if path == "/api/pc/monitor/off":
+            if platform.system() != "Windows":
+                import homepc_bridge
+                return homepc_bridge.pc_monitor_off_remote()
             return pc_monitor_off()
 
         if path == "/api/pc/restart":
+            if platform.system() != "Windows":
+                import homepc_bridge
+                return homepc_bridge.pc_restart_remote(payload)
             return pc_restart(payload)
 
         # ----------------------------------------------------
@@ -3066,6 +3105,9 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         """브라우저의 CORS 사전 요청에 즉시 응답한다."""
 
+        if self.request_path() == "/api/dash":
+            self._dash_cors_only = True
+
         try:
             self.send_response(204)
 
@@ -3085,6 +3127,38 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.request_path()
+
+        # 라파4 실시간 대시보드 (인증 없이 열림, 민감 정보 미노출)
+        if path in ("/dash", "/dash/"):
+            if DASH_HTML is None:
+                self.send_api_error(404, "not found")
+                return
+            payload = DASH_HTML.encode("utf-8")
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if getattr(self, "command", "") != "HEAD":
+                    self.wfile.write(payload)
+                    self.wfile.flush()
+            except OSError:
+                self.close_connection = True
+            return
+
+        if path == "/api/dash":
+            self._dash_cors_only = True
+            if get_dash_stats is None:
+                self.send_api_error(500, "dash unavailable")
+                return
+            try:
+                data = get_dash_stats()
+            except Exception:  # noqa: BLE001
+                self.send_api_error(500, "dash stats error")
+                return
+            self.send_json(200, data)
+            return
 
         # 동적 스냅샷 경로는 정확 매칭 경로와 별도로 처리한다.
         if path.startswith(CCTV_SNAPSHOT_PREFIX):
