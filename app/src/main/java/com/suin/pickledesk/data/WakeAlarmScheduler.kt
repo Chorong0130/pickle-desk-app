@@ -10,14 +10,13 @@ import com.suin.pickledesk.ui.WakeAlarmActivity
 import java.util.Calendar
 
 /**
- * 출발 권장 시각 기반 자동 기상 알람.
+ * 사용자가 입력한 출발 시각 기반 기상 알람.
  *
  * chatgpt.com(2026-12-11)에서 받은 초안을 이 앱에 맞춰 옮긴 구현이다.
  *
- * - 출발 권장 시각에서 준비시간(60분)을 뺀 뒤 30분 단위로 내림한다.
- *   07:42 출발 -> 06:42 -> 06:30
+ * - 사용자가 전날 밤 입력한 출발 시각에서 정확히 준비시간(60분)을 뺀다.
+ *   08:50 출발 -> 07:50 (30분 단위 내림 없음)
  * - AlarmManager.setAlarmClock() 과 고정 PendingIntent 로 알람을 1건만 유지한다.
- *   일정이 바뀌면 같은 자리를 덮어쓰므로 중복이 쌓이지 않는다.
  * - 정확한 알람 권한이 없으면 setAndAllowWhileIdle 로 대체 등록한다.
  */
 object WakeAlarmScheduler {
@@ -48,8 +47,8 @@ object WakeAlarmScheduler {
 
   private const val KEY_PREP_MINUTES = "prep_minutes"
 
+  /** 출발 시각에서 빼는 준비시간. 항상 정확히 60분이다. */
   const val PREPARE_MINUTES = 60
-  const val ROUND_MINUTES = 30
   const val SNOOZE_MINUTES = 10
 
   private const val MINUTE_MS = 60_000L
@@ -106,11 +105,10 @@ object WakeAlarmScheduler {
   }
 
   /**
-   * 출발 권장 시각에서 60분을 빼고
-   * 30분 단위로 내림한다.
+   * 사용자가 입력한 출발 시각에서 준비시간(60분)을 뺀 정확한 시각.
    *
-   * 07:42 -> 06:42 -> 06:30
-   * 08:00 -> 07:00 -> 07:00
+   * 08:50 -> 07:50
+   * 07:42 -> 06:42 (30분 단위 내림 없음)
    */
   fun calculateWakeMillis(
     departMillis: Long,
@@ -123,14 +121,6 @@ object WakeAlarmScheduler {
       timeInMillis =
         departMillis -
           prepMinutes * MINUTE_MS
-
-      val minute = get(Calendar.MINUTE)
-
-      set(
-        Calendar.MINUTE,
-        (minute / ROUND_MINUTES) *
-          ROUND_MINUTES
-      )
 
       set(Calendar.SECOND, 0)
       set(Calendar.MILLISECOND, 0)

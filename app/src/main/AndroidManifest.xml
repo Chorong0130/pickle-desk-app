@@ -207,6 +207,28 @@
             android:foregroundServiceType="mediaPlayback"
             android:stopWithTask="false" />
 
+        <!-- 매일 밤 22:00 출발 시각 질문 -->
+        <receiver
+            android:name=".data.NightDeparturePromptReceiver"
+            android:enabled="true"
+            android:exported="false">
+
+            <intent-filter>
+                <action android:name="com.suin.pickledesk.nightdeparture.PROMPT" />
+
+                <action android:name="com.suin.pickledesk.nightdeparture.SKIP" />
+            </intent-filter>
+
+        </receiver>
+
+        <activity
+            android:name=".ui.NightDepartureActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity="com.suin.pickledesk.nightdeparture"
+            android:theme="@style/Theme.PickleDesk" />
+
         <activity
             android:name=".ui.WakeAlarmActivity"
             android:exported="false"

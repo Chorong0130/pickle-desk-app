@@ -148,7 +148,7 @@ class WakeAlarmActivity : Activity() {
     root.addView(space(dp(16)))
 
     root.addView(text(
-      "출발 권장 시각 ${format(state.departMillis, "HH:mm")}",
+      "출발 시각 ${format(state.departMillis, "HH:mm")}",
       24f, TEXT, bold = true
     ))
     remainingValueView = text(
@@ -213,7 +213,7 @@ class WakeAlarmActivity : Activity() {
     val now = System.currentTimeMillis()
 
     if (now >= departMillis) {
-      return "출발 권장 시각 경과"
+      return "출발 시각 경과"
     }
 
     val minutes =

@@ -2,146 +2,92 @@ package com.suin.pickledesk.data
 
 import android.content.Context
 import android.util.Log
-import kotlinx.coroutines.runBlocking
 
 /**
- * 어떤 일정의 기상 알람을 잡을지 고르는 계산부.
+ * 기상 알람 예약 상태를 정리하는 곳.
  *
- * 이동 브리핑과 같은 규칙(출발 권장 시각 = 일정 시작 - 이동시간)으로
- * 가장 가까운 출발 시각을 찾고, 그 시각에서 준비시간 60분을 뺀
- * 30분 단위 시각을 [WakeAlarmScheduler] 에 넘긴다.
+ * 예전에는 일정과 대중교통 이동시간(기본 80분)으로 출발 시각을 추정해
+ * 알람을 잡았지만, 이제 그 경로는 완전히 없앴다.
+ * 알람은 오직 사용자가 전날 밤 22:00 질문(또는 이동 탭 카드)에서
+ * 직접 입력한 출발 시각에서 정확히 60분을 뺀 시각으로만 잡힌다.
+ *
+ * - [NightDeparture] 에 저장된 미래 출발 시각이 있으면 그 시각으로 예약
+ * - 저장된 출발 시각이 없거나 이미 지난 예약이 남아 있으면 취소
+ * - 매일 밤 22:00 질문 알람([NightDeparturePrompt])을 항상 다시 무장
  */
 object WakeAlarmPlanner {
 
   private const val TAG = "WakeAlarmPlanner"
 
-  data class Candidate(
-    val title: String,
-    val location: String,
-    val eventStartMillis: Long,
-    val departMillis: Long,
-    val triggerMillis: Long
-  )
-
   /**
-   * 가장 가까운 기상 알람 후보를 고른다.
-   *
-   * 이미 지난 기상 시각이면 다음 일정으로 넘어간다.
+   * @param calendar 사용하지 않는다(호출부 호환용).
+   * @param schedule 사용하지 않는다(호출부 호환용).
    */
-  fun pick(
-    context: Context,
-    prefs: Prefs,
-    calendar: CalendarSnapshot?,
-    schedule: List<ScheduleItem>,
-    now: Long = System.currentTimeMillis(),
-    prepMinutes: Int = WakeAlarmScheduler.PREPARE_MINUTES
-  ): Candidate? {
-    val repository = TransitRepository(context, prefs)
-
-    runCatching { repository.seedDefaultsIfNeeded() }
-      .onFailure {
-        Log.w(TAG, "즐겨찾기 준비 실패", it)
-      }
-
-    val briefings = buildList {
-      if (calendar != null) {
-        runCatching {
-          addAll(repository.buildBriefings(calendar, now))
-        }.onFailure {
-          Log.w(TAG, "캘린더 브리핑 계산 실패", it)
-        }
-      }
-
-      runCatching {
-        addAll(
-          repository.buildScheduleBriefings(schedule, now)
-        )
-      }.onFailure {
-        Log.w(TAG, "일정 브리핑 계산 실패", it)
-      }
-    }
-
-    val earliestTrigger = now + 60_000L
-
-    return briefings.asSequence()
-      .filter { it.departMillis > now }
-      .mapNotNull { briefing ->
-        val trigger = runCatching {
-          WakeAlarmScheduler.calculateWakeMillis(
-            briefing.departMillis,
-            prepMinutes
-          )
-        }.getOrNull() ?: return@mapNotNull null
-
-        if (trigger <= earliestTrigger) {
-          return@mapNotNull null
-        }
-
-        Candidate(
-          title = briefing.eventTitle,
-          location = briefing.eventLocation,
-          eventStartMillis = briefing.eventStartMillis,
-          departMillis = briefing.departMillis,
-          triggerMillis = trigger
-        )
-      }
-      // 같은 일정이 캘린더와 status.json 양쪽에 있어도 한 번만 남긴다.
-      .distinctBy { it.eventStartMillis / 60_000L }
-      .minByOrNull { it.departMillis }
-  }
-
-  /**
-   * 현재 일정 기준으로 알람을 맞추거나 정리한다.
-   *
-   * 끈 알람(RINGING/DISMISSED)은 건드리지 않는다.
-   */
+  @Suppress("UNUSED_PARAMETER")
+  @Synchronized
   fun sync(
     context: Context,
     prefs: Prefs,
-    calendar: CalendarSnapshot?,
-    schedule: List<ScheduleItem>,
+    calendar: CalendarSnapshot? = null,
+    schedule: List<ScheduleItem> = emptyList(),
     settings: WakeAlarmSettings = WakeAlarmSettings(),
     now: Long = System.currentTimeMillis()
   ): WakeAlarmScheduler.State {
     val app = context.applicationContext
 
+    // 거치대(토스 프론트)에서만 알람을 운용한다.
     if (
+      !DeviceRole.isDocked ||
       !WakeAlarmScheduler.isEnabled(app) ||
       !settings.enabled
     ) {
       WakeAlarmScheduler.cancel(app)
+      NightDeparturePrompt.cancel(app)
+      NightDeparturePrompt.cancelNotification(app)
       return WakeAlarmScheduler.getState(app)
     }
 
-    val pending = WakeAlarmScheduler.getState(app)
-    if (
-      pending.phase == WakeAlarmScheduler.Phase.SCHEDULED &&
-      pending.triggerMillis > now &&
-      pending.triggerMillis <= now + 120_000L
-    ) {
-      return pending
+    // 매일 밤 22:00 출발 시각 질문 알람을 다음 22:00 으로 무장한다.
+    NightDeparturePrompt.scheduleNext(app, now)
+
+    val current = WakeAlarmScheduler.getState(app)
+
+    // 울리는 중인 알람은 그대로 둔다.
+    if (current.phase == WakeAlarmScheduler.Phase.RINGING) {
+      return current
     }
 
-    val candidate = pick(
-      app, prefs, calendar, schedule, now,
-      settings.prepMinutes.coerceIn(1, 240)
-    )
+    val stored = NightDeparture.read(app)
+    val storedDepart = stored.departMillis
 
-    if (candidate != null) {
+    val storedUsable =
+      storedDepart > now &&
+        !NightDeparture.isSkippedFor(app, storedDepart)
+
+    if (storedUsable) {
+      if (
+        current.phase == WakeAlarmScheduler.Phase.DISMISSED &&
+        current.departMillis == storedDepart
+      ) {
+        return current
+      }
+
+      // 사용자가 직접 입력한 출발 시각만 정확히 60분 전에 예약한다.
       return WakeAlarmScheduler.schedule(
-        context = app,
-        departMillis = candidate.departMillis,
-        prepMinutes = settings.prepMinutes.coerceIn(1, 240)
+        app,
+        storedDepart,
+        WakeAlarmScheduler.PREPARE_MINUTES
       )
     }
 
-    // 후보가 없을 때는 아직 오지 않은 예약만 정리한다.
-    val current = WakeAlarmScheduler.getState(app)
+    if (current.phase == WakeAlarmScheduler.Phase.SCHEDULED) {
+      // 사용자가 방금 누른 스누즈는 유지한다.
+      if (current.snoozed && current.triggerMillis > now) {
+        return current
+      }
 
-    if (
-      current.phase == WakeAlarmScheduler.Phase.SCHEDULED &&
-      current.triggerMillis > now
-    ) {
+      // 사용자 입력과 연결되지 않은 예약
+      // (예: 예전 80분 추정으로 잡힌 알람)은 반드시 정리한다.
       WakeAlarmScheduler.cancel(app)
       return WakeAlarmScheduler.getState(app)
     }
@@ -150,7 +96,8 @@ object WakeAlarmPlanner {
   }
 
   /**
-   * 화면 없이(부팅·알람 종료 직후) 다음 알람을 다시 잡는다.
+   * 화면 없이(부팅·알람 종료 직후·권한 변경 직후)
+   * 저장된 출발 시각과 밤 22:00 질문 예약을 다시 확인한다.
    */
   fun rescheduleAsync(context: Context) {
     val app = context.applicationContext
@@ -159,35 +106,19 @@ object WakeAlarmPlanner {
       try {
         val prefs = Prefs(app)
 
-        val localData =
+        val settings =
           StatusRepository(app, prefs)
             .loadLocal()
             .data
-
-        val schedule = localData.schedule
-
-        val calendarRepository =
-          CalendarRepository(app)
-
-        val calendar = if (
-          calendarRepository.hasPermission()
-        ) {
-          runBlocking {
-            calendarRepository.load(7)
-          }
-        } else {
-          null
-        }
+            .wakeAlarm
 
         sync(
           context = app,
           prefs = prefs,
-          calendar = calendar,
-          schedule = schedule,
-          settings = localData.wakeAlarm
+          settings = settings
         )
       } catch (t: Throwable) {
-        Log.w(TAG, "다음 알람 예약 실패", t)
+        Log.w(TAG, "기상 알람 예약 정리 실패", t)
       }
     }.apply {
       isDaemon = true

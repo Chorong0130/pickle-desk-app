@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,23 +21,28 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.suin.pickledesk.data.NightDeparture
 import com.suin.pickledesk.data.WakeAlarmScheduler
 import com.suin.pickledesk.data.WakeAlarmSettings
 import kotlinx.coroutines.delay
 
 /**
- * 이동 탭의 자동 기상 알람 카드.
+ * 이동 탭의 기상 알람 카드.
  *
- * 서버(토스 프론트) 자동 알람만 켜고 끄며,
- * 준비시간은 설정 다이얼로그에서 바꾼다.
+ * 매일 밤 10시 질문 알림(또는 아래 버튼)으로 입력한 출발 시각에서
+ * 정확히 60분을 뺀 알람만 표시한다.
+ * 80분 추정 같은 기본값으로 알람이 잡히지 않는다.
  */
 @Composable
 fun WakeAlarmCard(
   settings: WakeAlarmSettings,
+  departure: NightDeparture.Info = NightDeparture.Info(),
+  alarm: WakeAlarmScheduler.State = WakeAlarmScheduler.State(),
   onServerEnabledChange: (Boolean) -> Unit,
+  onSetDeparture: () -> Unit,
+  onSkipTomorrow: () -> Unit,
   onOpenSettings: () -> Unit,
   saving: Boolean = false,
-  alarm: WakeAlarmScheduler.State = WakeAlarmScheduler.State(),
   modifier: Modifier = Modifier
 ) {
   var now by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -45,6 +52,46 @@ fun WakeAlarmCard(
       delay(30_000L)
     }
   }
+
+  val enabled = settings.enabled
+  val targetKey = NightDeparture.targetDateKey(now)
+  val targetWord = NightDeparture.targetWord(now)
+
+  val futureAlarm =
+    alarm.phase == WakeAlarmScheduler.Phase.SCHEDULED &&
+      alarm.triggerMillis > now
+
+  val ringing = alarm.phase == WakeAlarmScheduler.Phase.RINGING
+
+  val skippedTarget =
+    departure.skipped && departure.skippedDate == targetKey
+
+  val statusText = when {
+    !enabled -> "자동 기상 알람이 꺼져 있어요"
+    ringing ->
+      "알람 울리는 중 (출발 ${deskClock(alarm.departMillis)})"
+    futureAlarm ->
+      "다음 알람: ${formatWakeAlarm(alarm.triggerMillis, now)} " +
+        "(출발 ${deskClock(alarm.departMillis)})"
+    skippedTarget -> "${targetWord} 알람 건너뜀"
+    else -> "출발 시각 미입력"
+  }
+
+  val statusColor = when {
+    !enabled -> DeskColors.TextSecondary
+    ringing -> DeskColors.Red
+    futureAlarm -> DeskColors.Green
+    skippedTarget -> DeskColors.Yellow
+    else -> DeskColors.TextSecondary
+  }
+
+  val nextPrompt = NightDeparture.nextPromptMillis(now)
+  val promptWord =
+    if (NightDeparture.dateKey(nextPrompt) == NightDeparture.dateKey(now)) {
+      "오늘"
+    } else {
+      "내일"
+    }
 
   DeskCard(
     title = "⏰ 자동 기상 알람",
@@ -63,32 +110,54 @@ fun WakeAlarmCard(
     ) {
       WakeAlarmSwitchRow(
         label = "자동 기상 알람",
-        checked = settings.enabled,
+        checked = enabled,
         enabled = !saving,
         onCheckedChange = onServerEnabledChange
       )
 
       Text(
-        text = "준비 ${settings.prepMinutes}분 · 30분 단위 내림",
-        color = DeskColors.TextSecondary,
-        fontSize = 12.sp
-      )
-
-      Text(
-        text = when {
-          !settings.enabled -> "자동 기상 알람이 꺼져 있어요"
-          alarm.scheduled && alarm.triggerMillis > 0L ->
-            "다음 알람: ${formatWakeAlarm(alarm.triggerMillis, now)}"
-          else -> "자동 기상 알람 켜짐 · 예정된 알람 없음"
-        },
-        color = if (settings.enabled) {
-          DeskColors.Green
-        } else {
-          DeskColors.TextSecondary
-        },
+        text = statusText,
+        color = statusColor,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Bold,
         fontSize = 14.sp
+      )
+
+      if (enabled) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Button(
+            onClick = onSetDeparture,
+            enabled = !saving,
+            modifier = Modifier.weight(1f)
+          ) {
+            Text(
+              if (futureAlarm) "출발 시각 변경" else "출발 시각 입력",
+              fontSize = 13.sp
+            )
+          }
+
+          OutlinedButton(
+            onClick = onSkipTomorrow,
+            enabled = !saving,
+            modifier = Modifier.weight(1f)
+          ) {
+            Text(
+              "${targetWord} 필요 없음",
+              fontSize = 13.sp
+            )
+          }
+        }
+      }
+
+      Text(
+        text = "매일 밤 10시에 ${NightDeparture.targetWord(now)} 출발 시각을 " +
+          "물어봐요 · 입력한 시각 1시간 전에 알람 · 다음 질문 " +
+          "${promptWord} ${deskClock(nextPrompt)}",
+        color = DeskColors.TextSecondary,
+        fontSize = 11.sp
       )
 
       if (saving) {

@@ -48,7 +48,12 @@ class WakeAlarmReceiver : BroadcastReceiver() {
         }
         WakeAlarmScheduler.restore(app)
 
-        // 부팅 직후 가장 가까운 일정 기준으로 다시 계산한다.
+        // 매일 밤 22:00 출발 시각 질문 알람을 부팅 후 다시 등록한다.
+        if (DeviceRole.isDocked && WakeAlarmScheduler.isEnabled(app)) {
+          NightDeparturePrompt.scheduleNext(app)
+        }
+
+        // 저장된 출발 시각 기준으로 예약 상태를 정리한다.
         WakeAlarmPlanner.rescheduleAsync(app)
       }
 
@@ -378,7 +383,7 @@ internal object WakeAlarmNotifications {
       "자동 기상 알람",
       NotificationManager.IMPORTANCE_HIGH
     ).apply {
-      description = "출발 권장 시각 기반 자동 기상 알람"
+      description = "입력한 출발 시각 1시간 전 기상 알람"
       lockscreenVisibility =
         Notification.VISIBILITY_PUBLIC
       setSound(null, null)
@@ -484,7 +489,7 @@ internal object WakeAlarmNotifications {
     builder
       .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
       .setContentTitle("기상할 시간이야")
-      .setContentText("출발 권장 시각 $departureTime")
+      .setContentText("출발 시각 $departureTime")
       .setCategory(Notification.CATEGORY_ALARM)
       .setPriority(Notification.PRIORITY_MAX)
       .setVisibility(Notification.VISIBILITY_PUBLIC)

@@ -74,6 +74,8 @@ import com.suin.pickledesk.data.setMoneyItem
 import com.suin.pickledesk.data.MoneyItem
 import org.json.JSONObject
 import com.suin.pickledesk.data.UpdateState
+import com.suin.pickledesk.data.NightDeparture
+import com.suin.pickledesk.data.NightDeparturePrompt
 import com.suin.pickledesk.data.WakeAlarmPlanner
 import com.suin.pickledesk.data.WakeAlarmScheduler
 import com.suin.pickledesk.data.WeatherRepository
@@ -356,6 +358,12 @@ fun DashboardScreen(
     var wakeAlarmState by remember {
         mutableStateOf(
             WakeAlarmScheduler.getState(context)
+        )
+    }
+
+    var wakeDepartureInfo by remember {
+        mutableStateOf(
+            NightDeparture.read(context)
         )
     }
 
@@ -759,6 +767,8 @@ fun DashboardScreen(
                 )
             }
 
+            wakeDepartureInfo = NightDeparture.read(context)
+
             wakeAlarmEnabled =
                 WakeAlarmScheduler.isEnabled(context)
 
@@ -771,8 +781,12 @@ fun DashboardScreen(
 
                 WakeAlarmScheduler.setEnabled(context, false)
                 WakeAlarmScheduler.cancel(context)
+                NightDeparturePrompt.cancel(context)
+                NightDeparturePrompt.cancelNotification(context)
                 WakeAlarmScheduler.getState(context)
             }
+
+            wakeDepartureInfo = NightDeparture.read(context)
 
             wakeAlarmEnabled = false
             exactAlarmAllowed = false
@@ -1938,6 +1952,8 @@ fun DashboardScreen(
                         WakeAlarmCard(
                             settings = data.wakeAlarm,
 
+                            departure = wakeDepartureInfo,
+
                             alarm = wakeAlarmState,
 
                             saving = savingStatus,
@@ -1948,8 +1964,33 @@ fun DashboardScreen(
                                     deviceEnabled = false,
                                     serverEnabled = enabled,
                                     prepMinutes =
-                                        data.wakeAlarm.prepMinutes
+                                        WakeAlarmScheduler.PREPARE_MINUTES
                                 )
+                            },
+
+                            onSetDeparture = {
+
+                                context.startActivity(
+                                    NightDepartureActivity.intent(
+                                        context,
+                                        NightDeparture.targetDateMillis()
+                                    )
+                                )
+                            },
+
+                            onSkipTomorrow = {
+
+                                wakeAlarmScope.launch {
+
+                                    withContext(Dispatchers.IO) {
+                                        NightDeparture.skipTargetDate(
+                                            context,
+                                            System.currentTimeMillis()
+                                        )
+                                    }
+
+                                    refreshWakeAlarm()
+                                }
                             },
 
                             onOpenSettings = {
@@ -2211,12 +2252,13 @@ fun DashboardScreen(
                 wakeSettingsVisible = false
             },
 
-            onSave = { serverEnabled, prepMinutes ->
+            onSave = { serverEnabled ->
 
                 saveWakeAlarmSettings(
                     deviceEnabled = false,
                     serverEnabled = serverEnabled,
-                    prepMinutes = prepMinutes
+                    prepMinutes =
+                        WakeAlarmScheduler.PREPARE_MINUTES
                 )
             }
         )
