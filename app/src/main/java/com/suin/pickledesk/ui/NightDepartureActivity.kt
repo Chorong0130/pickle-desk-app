@@ -17,7 +17,10 @@ import android.widget.TextView
 import android.widget.Toast
 import com.suin.pickledesk.data.NightDeparture
 import com.suin.pickledesk.data.NightDeparturePrompt
+import com.suin.pickledesk.data.Prefs
 import com.suin.pickledesk.data.WakeAlarmScheduler
+import com.suin.pickledesk.data.WakeAlarmSync
+import kotlinx.coroutines.runBlocking
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -39,7 +42,8 @@ class NightDepartureActivity : Activity() {
 
     fun intent(
       context: Context,
-      targetDateMillis: Long
+      targetDateMillis: Long,
+      newTask: Boolean = true
     ): Intent {
       return Intent(
         context.applicationContext,
@@ -49,11 +53,15 @@ class NightDepartureActivity : Activity() {
           NightDeparturePrompt.EXTRA_TARGET_DATE,
           targetDateMillis
         )
-        addFlags(
-          Intent.FLAG_ACTIVITY_NEW_TASK or
-            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-            Intent.FLAG_ACTIVITY_SINGLE_TOP
-        )
+        if (newTask) {
+          addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+              Intent.FLAG_ACTIVITY_CLEAR_TOP or
+              Intent.FLAG_ACTIVITY_SINGLE_TOP
+          )
+        } else {
+          addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
       }
     }
 
@@ -70,6 +78,7 @@ class NightDepartureActivity : Activity() {
   private var targetDateMillis: Long = 0L
   private var hour: Int = 8
   private var minute: Int = 0
+  private var applying: Boolean = false
 
   private var timeView: TextView? = null
   private var previewView: TextView? = null
@@ -385,6 +394,8 @@ class NightDepartureActivity : Activity() {
   }
 
   private fun applySelection() {
+    if (applying) return
+
     val depart = departMillis()
     val now = System.currentTimeMillis()
 
@@ -400,41 +411,121 @@ class NightDepartureActivity : Activity() {
       return
     }
 
+    applying = true
+    showSyncing("서버에 출발 시각을 저장하는 중…")
+
+    val info = NightDeparture.read(this)
     val word = if (
       NightDeparture.dateKey(depart) ==
       NightDeparture.dateKey(now)
     ) "오늘" else "내일"
 
-    Toast.makeText(
-      this,
-      "${word} ${formatDate(state.triggerMillis, "HH:mm")} 알람 설정 " +
-        "(출발 ${formatDate(state.departMillis, "HH:mm")})",
-      Toast.LENGTH_LONG
-    ).show()
+    val appContext = applicationContext
 
-    finish()
+    Thread {
+      val prefs = Prefs(appContext)
+      val result = runBlocking {
+        WakeAlarmSync.push(
+          appContext,
+          prefs,
+          info,
+          packageName
+        )
+      }
+
+      var synced = false
+
+      if (result is WakeAlarmSync.Result.Success) {
+        NightDeparture.markSynced(appContext, result.info)
+        synced = true
+      }
+
+      runOnUiThread {
+        applying = false
+
+        val baseMessage =
+          "${word} ${formatDate(state.triggerMillis, "HH:mm")} 알람 설정 " +
+            "(출발 ${formatDate(state.departMillis, "HH:mm")})"
+
+        val message = if (synced) {
+          "$baseMessage\n서버에 동기화했어요"
+        } else {
+          "$baseMessage\n서버 동기화 실패 — 이 기기에만 저장했어요"
+        }
+
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+        setResult(RESULT_OK)
+        finish()
+      }
+    }.start()
   }
 
   private fun skipTargetDay() {
+    if (applying) return
+
     val now = System.currentTimeMillis()
     val word = if (
-      NightDeparture.targetDateKey(now) ==
+      NightDeparture.dateKey(targetDateMillis) ==
       NightDeparture.dateKey(now)
     ) "오늘" else "내일"
 
-    NightDeparture.skipTargetDate(this, now)
-
-    Toast.makeText(
+    NightDeparture.skipTargetDate(
       this,
-      "${word} 알람을 건너뛰었어요",
-      Toast.LENGTH_SHORT
-    ).show()
+      now,
+      explicitTargetMillis = targetDateMillis
+    )
 
-    finish()
+    applying = true
+    showSyncing("서버에 건너뛰기를 저장하는 중…")
+
+    val info = NightDeparture.read(this)
+    val appContext = applicationContext
+
+    Thread {
+      val prefs = Prefs(appContext)
+      val result = runBlocking {
+        WakeAlarmSync.push(
+          appContext,
+          prefs,
+          info,
+          packageName
+        )
+      }
+
+      var synced = false
+
+      if (result is WakeAlarmSync.Result.Success) {
+        NightDeparture.markSynced(appContext, result.info)
+        synced = true
+      }
+
+      runOnUiThread {
+        applying = false
+
+        val message = if (synced) {
+          "${word} 알람을 건너뛰었어요"
+        } else {
+          "${word} 알람을 건너뛰었어요\n서버 동기화 실패 — 이 기기에만 저장됐어요"
+        }
+
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+        setResult(RESULT_OK)
+        finish()
+      }
+    }.start()
+  }
+
+  private fun showSyncing(message: String) {
+    errorView?.text = message
+    errorView?.setTextColor(MUTED)
+    errorView?.visibility = View.VISIBLE
   }
 
   private fun showError(message: String) {
     errorView?.text = message
+    errorView?.setTextColor(RED)
     errorView?.visibility = View.VISIBLE
   }
 }

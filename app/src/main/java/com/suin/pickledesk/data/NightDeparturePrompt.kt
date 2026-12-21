@@ -13,6 +13,7 @@ import android.media.RingtoneManager
 import android.os.Build
 import android.util.Log
 import com.suin.pickledesk.ui.NightDepartureActivity
+import kotlinx.coroutines.runBlocking
 
 /**
  * 매일 밤 22:00 "내일 몇 시에 출발하시나요?" 질문 알림을 예약하고 띄운다.
@@ -335,11 +336,38 @@ class NightDeparturePromptReceiver : BroadcastReceiver() {
           0L
         ).takeIf { it > 0L }
 
-        NightDeparture.skipTargetDate(
-          app,
-          System.currentTimeMillis(),
-          target
-        )
+        val pending = goAsync()
+
+        // 건너뛰기도 서버(wakeAlarm.skippedDate)에 즉시 올려
+        // 다른 기기가 같은 날짜의 알람을 다시 잡지 않게 한다.
+        Thread {
+          try {
+            NightDeparture.skipTargetDate(
+              app,
+              System.currentTimeMillis(),
+              target
+            )
+
+            val info = NightDeparture.read(app)
+            val prefs = Prefs(app)
+            val result = runBlocking {
+              WakeAlarmSync.push(
+                app,
+                prefs,
+                info,
+                app.packageName
+              )
+            }
+
+            if (result is WakeAlarmSync.Result.Success) {
+              NightDeparture.markSynced(app, result.info)
+            }
+          } catch (t: Throwable) {
+            Log.w("NightDeparturePrompt", "건너뛰기 서버 동기화 실패", t)
+          } finally {
+            pending.finish()
+          }
+        }.start()
       }
     }
   }

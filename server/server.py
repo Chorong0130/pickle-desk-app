@@ -598,6 +598,7 @@ NEW_REMOTE_POST_PATHS = {
     "/api/pc/restart",
     "/api/cctv/state",
     "/api/calendar/device",
+    "/api/wake-alarm",
 }
 
 NEW_REMOTE_PATHS = (
@@ -2042,6 +2043,270 @@ def read_cctv_ntfy_topic():
     return None
 
 
+WAKE_DATE_PATTERN = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+WAKE_TIME_PATTERN = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+
+
+def _is_valid_iso_date(value):
+    try:
+        schedule_dt.date.fromisoformat(value)
+        return True
+    except ValueError:
+        return False
+
+
+def normalize_wake_alarm(data):
+    """
+    wakeAlarm 객체의 선택 필드(departureDate/departureTime/departMillis/
+    skippedDate)를 검증해 보존한다.
+
+    enabled·prepMinutes 기존 필드는 100% 하위 호환을 유지한다.
+    건너뛴 날짜(skippedDate)가 있으면 같은 날의 출발 예약 필드는 지운다.
+    """
+
+    if not isinstance(data, dict):
+        return
+
+    alarm = data.get("wakeAlarm")
+
+    if not isinstance(alarm, dict):
+        return
+
+    enabled = alarm.get("enabled", True)
+
+    if type(enabled) is not bool:
+        alarm["enabled"] = bool(enabled)
+
+    prep = alarm.get("prepMinutes", 60)
+
+    if type(prep) is bool or not isinstance(prep, (int, float)):
+        prep = 60
+
+    try:
+        prep = int(prep)
+    except (TypeError, ValueError, OverflowError):
+        prep = 60
+
+    alarm["prepMinutes"] = max(1, min(240, prep))
+
+    departure_date = alarm.get("departureDate")
+
+    if isinstance(departure_date, str):
+        departure_date = departure_date.strip()
+
+    if (
+        isinstance(departure_date, str)
+        and WAKE_DATE_PATTERN.match(departure_date)
+        and _is_valid_iso_date(departure_date)
+    ):
+        alarm["departureDate"] = departure_date
+    else:
+        alarm.pop("departureDate", None)
+
+    departure_time = alarm.get("departureTime")
+
+    if (
+        isinstance(departure_time, str)
+        and WAKE_TIME_PATTERN.match(departure_time.strip())
+    ):
+        alarm["departureTime"] = departure_time.strip()
+    else:
+        alarm.pop("departureTime", None)
+
+    depart_millis = alarm.get("departMillis")
+
+    if (
+        type(depart_millis) is bool
+        or not isinstance(depart_millis, (int, float))
+        or depart_millis < 0
+        or depart_millis > 10**16
+    ):
+        alarm.pop("departMillis", None)
+    else:
+        alarm["departMillis"] = int(depart_millis)
+
+    skipped_date = alarm.get("skippedDate")
+
+    if isinstance(skipped_date, str):
+        skipped_date = skipped_date.strip()
+    else:
+        skipped_date = ""
+
+    if skipped_date and WAKE_DATE_PATTERN.match(skipped_date) and _is_valid_iso_date(skipped_date):
+        alarm["skippedDate"] = skipped_date
+        alarm.pop("departureDate", None)
+        alarm.pop("departureTime", None)
+        alarm.pop("departMillis", None)
+    else:
+        alarm.pop("skippedDate", None)
+
+    updated_millis = alarm.get("updatedAtMillis")
+
+    if (
+        type(updated_millis) is bool
+        or not isinstance(updated_millis, (int, float))
+        or updated_millis < 0
+        or updated_millis > 10**16
+    ):
+        alarm.pop("updatedAtMillis", None)
+    else:
+        alarm["updatedAtMillis"] = int(updated_millis)
+
+
+def update_wake_alarm(payload):
+    """
+    POST /api/wake-alarm
+
+    wakeAlarm 객체만 원자적으로 병합한다. S25U·토스 프론트 어느 쪽에서
+    출발 시각을 입력하거나 건너뛰어도 전체 status.json을 갈아엎지 않는다.
+
+    요청 예 (알람 설정):
+      {"departureDate":"2026-12-22","departureTime":"08:50",
+       "departMillis":1797897000000,"skippedDate":"","updatedBy":"..."}
+    요청 예 (오늘 필요 없음):
+      {"departureDate":"","departureTime":"","departMillis":0,
+       "skippedDate":"2026-12-22","updatedBy":"..."}
+    """
+
+    if not isinstance(payload, dict):
+        raise RemoteError(400, "invalid_payload")
+
+    def parse_date_field(key):
+        value = payload.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise RemoteError(400, "invalid_" + key)
+        value = value.strip()
+        if value:
+            if not WAKE_DATE_PATTERN.match(value):
+                raise RemoteError(400, "invalid_" + key)
+            if not _is_valid_iso_date(value):
+                raise RemoteError(400, "invalid_" + key)
+        return value
+
+    def parse_time_field(key):
+        value = payload.get(key)
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise RemoteError(400, "invalid_" + key)
+        value = value.strip()
+        if value and not WAKE_TIME_PATTERN.match(value):
+            raise RemoteError(400, "invalid_" + key)
+        return value
+
+    departure_date = parse_date_field("departureDate")
+    departure_time = parse_time_field("departureTime")
+    skipped_date = parse_date_field("skippedDate")
+
+    depart_millis = payload.get("departMillis")
+
+    if depart_millis is not None:
+        if (
+            type(depart_millis) is bool
+            or not isinstance(depart_millis, (int, float))
+            or depart_millis < 0
+            or depart_millis > 10**16
+        ):
+            raise RemoteError(400, "invalid_departMillis")
+        depart_millis = int(depart_millis)
+
+    enabled = payload.get("enabled")
+
+    if enabled is not None and type(enabled) is not bool:
+        raise RemoteError(400, "invalid_enabled")
+
+    prep = payload.get("prepMinutes")
+
+    if prep is not None:
+        if type(prep) is bool or not isinstance(prep, int) or not (1 <= prep <= 240):
+            raise RemoteError(400, "invalid_prepMinutes")
+
+    updated_by = payload.get("updatedBy")
+
+    if updated_by is not None:
+        if (
+            not isinstance(updated_by, str)
+            or not updated_by.strip()
+            or len(updated_by) > 100
+        ):
+            raise RemoteError(400, "invalid_updatedBy")
+        updated_by = updated_by.strip()
+
+    has_departure_fields = any(
+        key in payload
+        for key in (
+            "departureDate",
+            "departureTime",
+            "departMillis",
+            "skippedDate",
+        )
+    )
+
+    with FILE_LOCK:
+        data = load_json_file(STATUS_FILE)
+
+        if not isinstance(data, dict):
+            data = {}
+
+        alarm = data.get("wakeAlarm")
+
+        if not isinstance(alarm, dict):
+            alarm = {}
+
+        if enabled is not None:
+            alarm["enabled"] = enabled
+
+        if prep is not None:
+            alarm["prepMinutes"] = prep
+
+        if has_departure_fields:
+            if skipped_date:
+                alarm.pop("departureDate", None)
+                alarm.pop("departureTime", None)
+                alarm.pop("departMillis", None)
+                alarm["skippedDate"] = skipped_date
+            else:
+                alarm.pop("skippedDate", None)
+
+                if depart_millis is not None and depart_millis > 0:
+                    if departure_date:
+                        alarm["departureDate"] = departure_date
+                    else:
+                        alarm.pop("departureDate", None)
+                    if departure_time:
+                        alarm["departureTime"] = departure_time
+                    else:
+                        alarm.pop("departureTime", None)
+                    alarm["departMillis"] = depart_millis
+                else:
+                    alarm.pop("departureDate", None)
+                    alarm.pop("departureTime", None)
+                    alarm.pop("departMillis", None)
+
+        alarm.setdefault("enabled", True)
+        alarm.setdefault("prepMinutes", 60)
+
+        if updated_by:
+            alarm["updatedBy"] = updated_by
+
+        alarm["updatedAt"] = now_iso()
+        alarm["updatedAtMillis"] = int(time.time() * 1000)
+
+        data["wakeAlarm"] = alarm
+
+        update_timestamp(data)
+        atomic_write_json(STATUS_FILE, data)
+
+    return {
+        "ok": True,
+        "wakeAlarm": alarm,
+        "updatedAt": data.get("updated_at"),
+        "time": now_iso(),
+    }
+
+
 def read_status():
     """파일 잠금을 획득한 후 현재 상태를 읽는다."""
 
@@ -2079,6 +2344,8 @@ def replace_status(data):
     with FILE_LOCK:
 
         prune_past_schedule(data)
+
+        normalize_wake_alarm(data)
 
         update_timestamp(data)
 
@@ -2997,6 +3264,9 @@ class PickleRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/calendar/device":
             return replace_device_calendar(payload)
+
+        if path == "/api/wake-alarm":
+            return update_wake_alarm(payload)
 
         # 아래부터 기존 RemoteBridge 분기 유지
 

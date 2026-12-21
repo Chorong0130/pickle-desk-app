@@ -5,6 +5,8 @@ import android.content.Intent
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -78,6 +80,7 @@ import com.suin.pickledesk.data.NightDeparture
 import com.suin.pickledesk.data.NightDeparturePrompt
 import com.suin.pickledesk.data.WakeAlarmPlanner
 import com.suin.pickledesk.data.WakeAlarmScheduler
+import com.suin.pickledesk.data.WakeAlarmSync
 import com.suin.pickledesk.data.WeatherRepository
 import com.suin.pickledesk.data.WeatherState
 import com.suin.pickledesk.media.LocalMediaRepository
@@ -741,11 +744,11 @@ fun DashboardScreen(
 
     suspend fun refreshWakeAlarm() {
 
-        if (DeviceRole.isDocked) {
+        val settings = snapshot.data.wakeAlarm
+        val schedule = snapshot.data.schedule
+        val calendarSnapshot = calendar
 
-            val schedule = snapshot.data.schedule
-            val calendarSnapshot = calendar
-            val settings = snapshot.data.wakeAlarm
+        if (DeviceRole.isDocked) {
 
             wakeAlarmState = withContext(Dispatchers.IO) {
 
@@ -767,8 +770,6 @@ fun DashboardScreen(
                 )
             }
 
-            wakeDepartureInfo = NightDeparture.read(context)
-
             wakeAlarmEnabled =
                 WakeAlarmScheduler.isEnabled(context)
 
@@ -777,20 +778,74 @@ fun DashboardScreen(
 
         } else {
 
-            wakeAlarmState = withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
+
+                // Planner.sync 안에서 서버 출발 시각을 로컬 캐시로 맞추고,
+                // 거치대가 아닌 기기의 로컬 예약은 취소한다.
+                WakeAlarmPlanner.sync(
+                    context = context,
+                    prefs = prefs,
+                    calendar = calendarSnapshot,
+                    schedule = schedule,
+                    settings = settings
+                )
 
                 WakeAlarmScheduler.setEnabled(context, false)
                 WakeAlarmScheduler.cancel(context)
                 NightDeparturePrompt.cancel(context)
                 NightDeparturePrompt.cancelNotification(context)
-                WakeAlarmScheduler.getState(context)
             }
 
-            wakeDepartureInfo = NightDeparture.read(context)
-
+            wakeAlarmState = WakeAlarmScheduler.getState(context)
             wakeAlarmEnabled = false
             exactAlarmAllowed = false
         }
+
+        // 로컬에만 저장되고 아직 서버에 못 올린 출발 시각·건너뛰기를 지금 올린다.
+        var local = NightDeparture.read(context)
+
+        if (local.pendingSync) {
+
+            val result = withContext(Dispatchers.IO) {
+                WakeAlarmSync.push(
+                    context,
+                    prefs,
+                    local,
+                    context.packageName
+                )
+            }
+
+            if (result is WakeAlarmSync.Result.Success) {
+
+                NightDeparture.markSynced(context, result.info)
+
+                val synced = result.info
+
+                // 서버에서 받은 최신 상태로 스냅샷을 먼저 맞춘다.
+                snapshot = snapshot.copy(
+                    data = snapshot.data.copy(
+                        wakeAlarm = snapshot.data.wakeAlarm.copy(
+                            departureDate = synced.departureDate,
+                            departureTime = synced.departureTime,
+                            departMillis = synced.departMillis,
+                            skippedDate = if (synced.skipped) {
+                                synced.skippedDate
+                            } else "",
+                            updatedAt = result.updatedAt,
+                            updatedAtMillis = synced.updatedAtMillis
+                        )
+                    )
+                )
+
+                refreshRequests.trySend(Unit)
+                local = NightDeparture.read(context)
+            }
+        }
+
+        wakeDepartureInfo = NightDeparture.effective(
+            context,
+            snapshot.data.wakeAlarm
+        )
     }
 
 
@@ -1711,6 +1766,21 @@ fun DashboardScreen(
     }
 
     // ---------------------------------------------------------
+    // 출발 시각 입력 화면에서 돌아오면 즉시 반영
+    // ---------------------------------------------------------
+
+    val departureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+
+        wakeAlarmScope.launch {
+
+            refreshWakeAlarm()
+            refreshRequests.trySend(Unit)
+        }
+    }
+
+    // ---------------------------------------------------------
     // 금전 항목 저장 (status.json)
     // ---------------------------------------------------------
 
@@ -1970,10 +2040,11 @@ fun DashboardScreen(
 
                             onSetDeparture = {
 
-                                context.startActivity(
+                                departureLauncher.launch(
                                     NightDepartureActivity.intent(
                                         context,
-                                        NightDeparture.targetDateMillis()
+                                        NightDeparture.targetDateMillis(),
+                                        newTask = false
                                     )
                                 )
                             },
@@ -1982,14 +2053,56 @@ fun DashboardScreen(
 
                                 wakeAlarmScope.launch {
 
-                                    withContext(Dispatchers.IO) {
+                                    val info = withContext(Dispatchers.IO) {
+
                                         NightDeparture.skipTargetDate(
                                             context,
                                             System.currentTimeMillis()
                                         )
+
+                                        NightDeparture.read(context)
+                                    }
+
+                                    // 로컬 건너뛰기를 화면에 먼저 반영한다.
+                                    wakeDepartureInfo = info
+
+                                    val result = withContext(Dispatchers.IO) {
+                                        WakeAlarmSync.push(
+                                            context,
+                                            prefs,
+                                            info,
+                                            context.packageName
+                                        )
+                                    }
+
+                                    if (result is WakeAlarmSync.Result.Success) {
+
+                                        NightDeparture.markSynced(
+                                            context,
+                                            result.info
+                                        )
+
+                                        val synced = result.info
+
+                                        snapshot = snapshot.copy(
+                                            data = snapshot.data.copy(
+                                                wakeAlarm =
+                                                    snapshot.data.wakeAlarm.copy(
+                                                        departureDate = synced.departureDate,
+                                                        departureTime = synced.departureTime,
+                                                        departMillis = synced.departMillis,
+                                                        skippedDate = if (synced.skipped) {
+                                                            synced.skippedDate
+                                                        } else "",
+                                                        updatedAt = result.updatedAt,
+                                                        updatedAtMillis = synced.updatedAtMillis
+                                                    )
+                                            )
+                                        )
                                     }
 
                                     refreshWakeAlarm()
+                                    refreshRequests.trySend(Unit)
                                 }
                             },
 

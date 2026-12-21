@@ -143,6 +143,7 @@ flowchart LR
 
 | 버전 | 날짜 | 변경 |
 | --- | --- | --- |
+| **v1.3.1** | 2026-12-22 | **출발 시각 서버 동기화·이동 브리핑** — S25U에서 입력한 출발 시각·건너뛰기가 서버 `wakeAlarm`(`departureDate`, `departureTime`, `departMillis`, `skippedDate`)에 즉시 저장(`POST /api/wake-alarm`)되고, 토스 프론트가 30초 폴링으로 받아 출발 60분 전 알람을 자동으로 무장(건너뛴 날짜면 취소)합니다. 두 기기 모두 이동 탭 카드에 `다음 알람: 오늘 07:50 (출발 08:50)`을 같은 문구로 보여 주며, 입력 화면에서 돌아오면 즉시 반영됩니다. 자주 타는 정류장·노선에 집 앞 **1120번 양방향**(`10298` 삼양동입구·`10297` 하계동)을 기본 등록(기존 목록과 중복 없이 병합)했습니다. |
 | **v1.3.0** | 2026-12-21 | **전날 밤 10시 출발 시각 입력 방식** — 일정·이동시간으로 출발 시각을 추정하던 80분 기본값 경로를 완전히 없앴습니다. 매일 **22:00** 에 "내일(M/d) 몇 시에 출발하시나요?" 알림(탭하면 큰 시각 입력 화면)이 뜨고, 입력한 출발 시각에서 **정확히 60분 전**(30분 내림 없음, 예: 08:50 → 07:50)에 알람이 울립니다. **필요 없음**을 누르면 그 날짜 하루만 건너뛰고 다음 날 밤 22:00에 다시 묻습니다. 이동 탭 카드에서도 언제든 입력·변경·건너뛰기가 가능하며, 부팅 시 22:00 질문 알람을 다시 등록합니다. 서버 `wakeAlarm` 설정 읽기는 그대로 호환됩니다. |
 | **v1.2.2** | 2026-12-18 | **집 와이파이 자동 보고** — 폰에서만 도는 포그라운드 서비스 `HomeWifiService`가 Wi-Fi 연결을 감지하면 ① `DESK_LAN_URLS`의 LAN 주소로 `/health`가 200이면(집 LAN에 있다는 뜻) 또는 ② `DESK_HOME_SSID`와 연결된 Wi-Fi 이름이 같으면(정밀 위치 권한이 이미 허용된 경우) `/api/status`에 `phone_at_home=true`를 자동으로 보고합니다. 부재중 방범 감시는 `phone_at_home`이 참이면 켜지지 않습니다. **연결이 끊길 때(외출)는 보고하지 않습니다.** `DESK_LAN_URLS`(쉼표 구분 LAN 주소 목록) 키도 추가했습니다. 실제 Wi-Fi 이름·토큰은 `local.properties`에만 둡니다. |
 | **v1.2.1** | 2026-12-17 | **일정 탭 정리** — 맨 위 **D-Day UI를 제거**하고(내 D-Day 추가·삭제 버튼 포함, `ddays` 데이터 파싱은 유지), 표시 상한을 **15건**으로 정했습니다. 당일 종료 시각이 지난 일정은 그 시각에 즉시 숨기고, 같은 날 같은 제목의 서버·기기 일정 중복을 제거합니다. |
@@ -716,6 +717,7 @@ git grep -nE "https?://|token|key|@|192\.168" -- . | grep -v example
 | GET | `/health` | 불필요 | 서버 상태·갱신 시각 |
 | GET | `/dash`, `/api/dash` | 불필요 (`/api/dash`는 CORS `https://chorong0130.github.io` 한정) | 라파4 실시간 대시보드 HTML·통계 JSON(`pi_dash.py`, `Cache-Control: no-store`) |
 | POST | `/api/status` | Bearer | 전체 데이터 교체 (`phone_at_home` 귀가 보고 포함) |
+| POST | `/api/wake-alarm` | Bearer | 기상 알람 `wakeAlarm`만 원자적 병합 (`enabled`, `prepMinutes`, `departureDate`, `departureTime`, `departMillis`, `skippedDate`) |
 | POST | `/api/pc/status`, `/api/pc/monitor/off`, `/api/pc/restart` | Bearer | 집 PC 상태·화면 끄기·재시작. Linux(라파4)에서는 `homepc_bridge.py`가 `ssh homepc`로 중계(Windows에서는 로컬 처리) |
 | PATCH | `/api/checklist` | Bearer | 체크리스트 항목만 수정(`checked`/`toggle`) |
 | GET | `/api/system` | Bearer | PC 상태(OS·CPU·메모리·디스크·가동 시간) |

@@ -57,22 +57,30 @@ fun WakeAlarmCard(
   val targetKey = NightDeparture.targetDateKey(now)
   val targetWord = NightDeparture.targetWord(now)
 
-  val futureAlarm =
-    alarm.phase == WakeAlarmScheduler.Phase.SCHEDULED &&
-      alarm.triggerMillis > now
-
   val ringing = alarm.phase == WakeAlarmScheduler.Phase.RINGING
 
   val skippedTarget =
-    departure.skipped && departure.skippedDate == targetKey
+    departure.skippedDate.isNotBlank() &&
+      departure.skippedDate == targetKey
+
+  // 토스 프론트든 S25U든 서버에서 받은 출발 시각으로 같은 문구를 보여 준다.
+  val futureDeparture = departure.departMillis > now && !skippedTarget
+  val wakeMillis = if (futureDeparture) {
+    WakeAlarmScheduler.calculateWakeMillis(
+      departure.departMillis,
+      WakeAlarmScheduler.PREPARE_MINUTES
+    )
+  } else 0L
 
   val statusText = when {
     !enabled -> "자동 기상 알람이 꺼져 있어요"
     ringing ->
       "알람 울리는 중 (출발 ${deskClock(alarm.departMillis)})"
-    futureAlarm ->
-      "다음 알람: ${formatWakeAlarm(alarm.triggerMillis, now)} " +
-        "(출발 ${deskClock(alarm.departMillis)})"
+    futureDeparture && wakeMillis > now ->
+      "다음 알람: ${formatWakeAlarm(wakeMillis, now)} " +
+        "(출발 ${deskClock(departure.departMillis)})"
+    futureDeparture ->
+      "출발 ${deskClock(departure.departMillis)} · 알람 시각 지남"
     skippedTarget -> "${targetWord} 알람 건너뜀"
     else -> "출발 시각 미입력"
   }
@@ -80,7 +88,8 @@ fun WakeAlarmCard(
   val statusColor = when {
     !enabled -> DeskColors.TextSecondary
     ringing -> DeskColors.Red
-    futureAlarm -> DeskColors.Green
+    futureDeparture && wakeMillis > now -> DeskColors.Green
+    futureDeparture -> DeskColors.Red
     skippedTarget -> DeskColors.Yellow
     else -> DeskColors.TextSecondary
   }
@@ -134,7 +143,7 @@ fun WakeAlarmCard(
             modifier = Modifier.weight(1f)
           ) {
             Text(
-              if (futureAlarm) "출발 시각 변경" else "출발 시각 입력",
+              if (futureDeparture) "출발 시각 변경" else "출발 시각 입력",
               fontSize = 13.sp
             )
           }

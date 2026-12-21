@@ -35,6 +35,10 @@ object WakeAlarmPlanner {
   ): WakeAlarmScheduler.State {
     val app = context.applicationContext
 
+    // 서버(wakeAlarm)에 저장된 출발 시각·건너뛴 날짜를 로컬 캐시로 맞춘다.
+    // (S25U든 토스 프론트든 30초 폴링마다 여기를 거친다.)
+    NightDeparture.reconcileFromServer(app, settings)
+
     // 거치대(토스 프론트)에서만 알람을 운용한다.
     if (
       !DeviceRole.isDocked ||

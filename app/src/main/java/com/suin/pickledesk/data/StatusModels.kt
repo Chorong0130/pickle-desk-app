@@ -61,7 +61,14 @@ data class MusicItem(
 
 data class WakeAlarmSettings(
     val enabled: Boolean = true,
-    val prepMinutes: Int = 60
+    val prepMinutes: Int = 60,
+    // 서버(wakeAlarm)에 함께 저장되는 출발 시각 상태(선택 필드).
+    val departureDate: String = "",
+    val departureTime: String = "",
+    val departMillis: Long = 0L,
+    val skippedDate: String = "",
+    val updatedAt: String = "",
+    val updatedAtMillis: Long = 0L
 )
 
 data class TransitStatusSettings(
@@ -147,6 +154,28 @@ sealed interface WeatherState {
 object StatusParser {
 
     private const val TAG = "StatusParser"
+
+    /** wakeAlarm.updatedAt(ISO8601)을 epoch millis로 읽는다. 실패하면 0. */
+    internal fun parseWakeAlarmIsoMillis(value: String): Long {
+        val text = value.trim()
+        if (text.isEmpty()) return 0L
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX"
+        )
+        for (pattern in patterns) {
+            try {
+                val parsed = java.text.SimpleDateFormat(
+                    pattern,
+                    java.util.Locale.US
+                ).parse(text)
+                if (parsed != null) return parsed.time
+            } catch (_: Exception) {
+                // 다음 형식으로 시도한다.
+            }
+        }
+        return 0L
+    }
 
     private fun parseScheduleTransit(
         item: JSONObject
@@ -271,6 +300,14 @@ object StatusParser {
         val transitObject =
             root.optJSONObject("transit")
 
+        val wakeAlarmUpdatedAt =
+            wakeAlarmObject?.safeString("updatedAt").orEmpty()
+
+        val wakeAlarmUpdatedAtMillis =
+            wakeAlarmObject?.optLong("updatedAtMillis", 0L)
+                ?.coerceAtLeast(0L)
+                ?: 0L
+
         val wakeAlarmSettings =
             WakeAlarmSettings(
                 enabled = wakeAlarmObject
@@ -281,7 +318,30 @@ object StatusParser {
                     wakeAlarmObject
                         ?.optInt("prepMinutes", 60)
                         ?: 60
-                ).coerceIn(1, 240)
+                ).coerceIn(1, 240),
+
+                departureDate = wakeAlarmObject
+                    ?.safeString("departureDate")
+                    .orEmpty(),
+
+                departureTime = wakeAlarmObject
+                    ?.safeString("departureTime")
+                    .orEmpty(),
+
+                departMillis = wakeAlarmObject
+                    ?.optLong("departMillis", 0L)
+                    ?.coerceAtLeast(0L)
+                    ?: 0L,
+
+                skippedDate = wakeAlarmObject
+                    ?.safeString("skippedDate")
+                    .orEmpty(),
+
+                updatedAt = wakeAlarmUpdatedAt,
+
+                updatedAtMillis = wakeAlarmUpdatedAtMillis.takeIf {
+                    it > 0L
+                } ?: parseWakeAlarmIsoMillis(wakeAlarmUpdatedAt)
             )
 
         val transitSettings =

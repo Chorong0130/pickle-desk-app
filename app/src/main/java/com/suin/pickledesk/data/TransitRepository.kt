@@ -119,6 +119,35 @@ class TransitRepository(
 
         private const val PREFS_NAME = "pickle_desk_transit"
         private const val KEY_FAVORITES_JSON = "favorites_json"
+        private const val KEY_MIGRATED_DEFAULT_1120 = "migrated_default_1120_v3"
+
+        // 집 앞 1120번 양방향 정류장 2곳 (서울버스 arsId 기준).
+        private val DEFAULT_FAVORITES = listOf(
+            FavoriteTransit(
+                id = "default-1120-10298",
+                label = "1120 · 창5동현대1차 → 삼양동입구",
+                provider = TransitProvider.SEOUL_BUS,
+                stopId = "10298",
+                stopName = "창5동현대1차아파트",
+                routeName = "1120",
+                direction = "삼양동입구",
+                keywords = emptyList(),
+                destination = "창5동현대1차아파트",
+                cityCode = "25"
+            ),
+            FavoriteTransit(
+                id = "default-1120-10297",
+                label = "1120 · 창5동현대 → 하계동",
+                provider = TransitProvider.SEOUL_BUS,
+                stopId = "10297",
+                stopName = "창5동현대아파트",
+                routeName = "1120",
+                direction = "하계동",
+                keywords = emptyList(),
+                destination = "창5동현대아파트",
+                cityCode = "25"
+            )
+        )
 
         private val scheduleDatePattern = Regex(
             """^(\d{1,2})/(\d{1,2})\s*(?:\([월화수목금토일](?:요일)?\)|[월화수목금토일](?:요일)?)?$"""
@@ -261,11 +290,12 @@ class TransitRepository(
     // ---------------------------------------------------------
 
     /*
-     * 신규 설치에서는 즐겨찾기를 비워 두고 사용자가 직접 추가한다.
-     * 특정인의 통근 경로를 코드에 넣지 않기 위한 선택이다.
+     * 기본 즐겨찾기: 집 앞 1120번 양방향 정류장 2곳(10298·10297)을
+     * 한 번만 자동 등록한다.
      *
-     * 빈 배열을 한 번 저장해 두는 이유는 "아직 초기화되지 않음"과
-     * "사용자가 전부 삭제함"을 구분하기 위해서다.
+     * 이미 저장된 즐겨찾기가 있으면 같은 정류장·노선(stopId+routeName)이
+     * 없는 항목만 중복 없이 병합한다. 사용자가 직접 지운 뒤에는
+     * 마이그레이션 플래그 때문에 다시 살아나지 않는다.
      */
     fun seedDefaultsIfNeeded() {
 
@@ -273,16 +303,42 @@ class TransitRepository(
             try {
                 val preferences = storage ?: return
 
-                if (preferences.contains(KEY_FAVORITES_JSON)) {
-                    readFavoritesFromStorage()?.let { saved ->
-                        _favorites.value = saved
+                val migrated = preferences.getBoolean(
+                    KEY_MIGRATED_DEFAULT_1120,
+                    false
+                )
+
+                if (!preferences.contains(KEY_FAVORITES_JSON)) {
+
+                    if (saveFavoritesToStorage(DEFAULT_FAVORITES)) {
+                        preferences.edit()
+                            .putBoolean(KEY_MIGRATED_DEFAULT_1120, true)
+                            .apply()
                     }
                     return
                 }
 
-                saveFavoritesToStorage(emptyList())
+                val saved = readFavoritesFromStorage()
+                    ?: _favorites.value
 
-                Unit
+                if (migrated) {
+                    _favorites.value = saved
+                    return
+                }
+
+                val merged = mergeDefaultFavorites(saved)
+
+                if (merged != saved) {
+                    if (!saveFavoritesToStorage(merged)) {
+                        return
+                    }
+                } else {
+                    _favorites.value = merged
+                }
+
+                preferences.edit()
+                    .putBoolean(KEY_MIGRATED_DEFAULT_1120, true)
+                    .apply()
 
             } catch (e: Exception) {
                 Log.e(
@@ -291,6 +347,58 @@ class TransitRepository(
                 )
             }
         }
+    }
+
+    private fun mergeDefaultFavorites(
+        current: List<FavoriteTransit>
+    ): List<FavoriteTransit> {
+
+        val result = current.toMutableList()
+        var changed = false
+
+        DEFAULT_FAVORITES.forEach { default ->
+            val index = result.indexOfFirst { existing ->
+                existing.stopId.trim() == default.stopId.trim() &&
+                    normalizeMatchText(existing.routeName) ==
+                    normalizeMatchText(default.routeName)
+            }
+
+            if (index < 0) {
+                result.add(default)
+                changed = true
+                return@forEach
+            }
+
+            // 같은 정류장·노선이 이미 있으면 중복으로 추가하지 않고
+            // 방면(삼양동입구/하계동)과 예전 방면이 들어 있던 라벨만 맞춘다.
+            val existing = result[index]
+            val labelHasCurrentDirection =
+                normalizeMatchText(existing.label)
+                    .contains(normalizeMatchText(default.direction))
+
+            val updated = existing.copy(
+                stopName = existing.stopName.ifBlank { default.stopName },
+                direction = default.direction,
+                destination = existing.destination.ifBlank {
+                    default.destination
+                },
+                label = if (
+                    existing.label.isBlank() ||
+                    !labelHasCurrentDirection
+                ) {
+                    default.label
+                } else {
+                    existing.label
+                }
+            )
+
+            if (updated != existing) {
+                result[index] = updated
+                changed = true
+            }
+        }
+
+        return if (changed) result else current
     }
 
     // ---------------------------------------------------------
