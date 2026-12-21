@@ -854,6 +854,7 @@ private fun TransitFavoritesCard(
     val arrivalStates = uiState.arrivals
     var dialogVisible by remember(repository) { mutableStateOf(false) }
     var editingFavorite by remember(repository) { mutableStateOf<FavoriteTransit?>(null) }
+    var searchDialogVisible by remember(repository) { mutableStateOf(false) }
 
     DeskCard(
         title = "⭐ 자주 타는 정류장·노선",
@@ -897,7 +898,7 @@ private fun TransitFavoritesCard(
             OutlinedButton(
                 onClick = {
                     editingFavorite = null
-                    dialogVisible = true
+                    searchDialogVisible = true
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -932,6 +933,20 @@ private fun TransitFavoritesCard(
                 dialogVisible = false
                 editingFavorite = null
             }
+        )
+    }
+
+    if (searchDialogVisible) {
+        TransitSearchDialog(
+            repository = repository,
+            favorites = favorites,
+            onSave = { favorite -> repository.addFavorite(favorite) },
+            onManualInput = {
+                searchDialogVisible = false
+                editingFavorite = null
+                dialogVisible = true
+            },
+            onDismiss = { searchDialogVisible = false }
         )
     }
 }
@@ -1363,6 +1378,7 @@ private fun TransitFavoriteDialog(
         TransitProvider.SEOUL_BUS -> "정류장 ID (arsId, 5자리)"
         TransitProvider.TAGO_BUS -> "정류장 ID (nodeId)"
         TransitProvider.SEOUL_SUBWAY -> "역명 (예: 시청)"
+        TransitProvider.GYEONGGI_BUS -> "정류소 ID (stationId)"
     }
 
     AlertDialog(
@@ -1429,7 +1445,7 @@ private fun TransitFavoriteDialog(
                         }
                     }
                 }
-                if (provider == TransitProvider.TAGO_BUS) {
+                if (provider == TransitProvider.TAGO_BUS || provider == TransitProvider.GYEONGGI_BUS) {
                     OutlinedTextField(
                         value = cityCode,
                         onValueChange = { cityCode = it; clearResults() },
@@ -1594,6 +1610,7 @@ private fun transitProviderLabel(provider: TransitProvider): String = when (prov
     TransitProvider.SEOUL_BUS -> "서울버스"
     TransitProvider.TAGO_BUS -> "공공데이터 버스(TAGO)"
     TransitProvider.SEOUL_SUBWAY -> "서울 지하철"
+    TransitProvider.GYEONGGI_BUS -> "경기버스(GBIS)"
 }
 
 // ---------------------------------------------------------

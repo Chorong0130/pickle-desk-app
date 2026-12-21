@@ -25,7 +25,8 @@ import java.util.UUID
 enum class TransitProvider {
     SEOUL_BUS,
     TAGO_BUS,
-    SEOUL_SUBWAY
+    SEOUL_SUBWAY,
+    GYEONGGI_BUS
 }
 
 enum class TransitStatus {
@@ -48,7 +49,9 @@ data class FavoriteTransit(
     val keywords: List<String>,
     val destination: String,
     val cityCode: String = "25",
-    val travelMinutes: Int = 0
+    val travelMinutes: Int = 0,
+    val routeId: String = "",
+    val stopSeq: Int = 0
 )
 
 data class TransitSearchResult(
@@ -174,6 +177,15 @@ class TransitRepository(
         private const val TAGO_BUS_URL =
             "https://apis.data.go.kr/1613000/ArvlInfoInqireService/" +
                 "getSttnAcctoArvlPrearngeInfoList"
+
+        // 경기도 버스 실시간 도착(경기버스정보 v2, 노선별 정류소 도착정보 항목).
+        private const val GYEONGGI_BUS_ARRIVAL_URL =
+            "https://apis.data.go.kr/6410000/busarrivalservice/v2/" +
+                "getBusArrivalItemv2"
+
+        private const val MESSAGE_GYEONGGI_ARRIVAL_AUTH =
+            "경기도 버스 실시간 도착은 공공데이터포털에서 " +
+                "'경기도 버스도착정보' 활용신청 후 표시됩니다."
 
         private const val SEOUL_SUBWAY_URL =
             "http://swopenapi.seoul.go.kr/api/subway"
@@ -623,7 +635,9 @@ class TransitRepository(
                             },
                             travelMinutes = item.optInt(
                                 "travelMinutes", 0
-                            ).coerceAtLeast(0)
+                            ).coerceAtLeast(0),
+                            routeId = jsonString(item, "routeId"),
+                            stopSeq = item.optInt("stopSeq", 0)
                         )
                     )
 
@@ -675,6 +689,8 @@ class TransitRepository(
                     put("destination", favorite.destination)
                     put("cityCode", favorite.cityCode)
                     put("travelMinutes", favorite.travelMinutes)
+                    put("routeId", favorite.routeId)
+                    put("stopSeq", favorite.stopSeq)
                 }
 
                 array.put(item)
@@ -721,6 +737,7 @@ class TransitRepository(
         val apiKey = when (provider) {
             TransitProvider.SEOUL_BUS -> prefs.transitSeoulBusApiKey.trim()
             TransitProvider.TAGO_BUS -> prefs.transitPublicApiKey.trim()
+            TransitProvider.GYEONGGI_BUS -> prefs.transitPublicApiKey.trim()
             TransitProvider.SEOUL_SUBWAY -> error("Unexpected provider")
         }
         if (apiKey.isBlank()) {
@@ -774,6 +791,7 @@ class TransitRepository(
                         )).mapNotNull { tagoSearchResult(it, "") }
                     }
                 }
+                TransitProvider.GYEONGGI_BUS -> emptyList()
                 TransitProvider.SEOUL_SUBWAY -> emptyList()
             }
             results.distinctBy { Triple(it.provider, it.stopId, it.routeName) }
@@ -857,6 +875,9 @@ class TransitRepository(
 
                     TransitProvider.TAGO_BUS ->
                         prefs.transitPublicApiKey.trim()
+
+                    TransitProvider.GYEONGGI_BUS ->
+                        prefs.transitPublicApiKey.trim()
                 }
 
                 if (apiKey.isBlank()) {
@@ -877,6 +898,9 @@ class TransitRepository(
 
                         TransitProvider.TAGO_BUS ->
                             "정류장 ID(nodeId)를 입력해 주세요."
+
+                        TransitProvider.GYEONGGI_BUS ->
+                            "정류소 ID(stationId)를 입력해 주세요."
 
                         TransitProvider.SEOUL_SUBWAY ->
                             "조회할 지하철 역명을 입력해 주세요."
@@ -900,6 +924,12 @@ class TransitRepository(
 
                     TransitProvider.TAGO_BUS ->
                         loadTagoBusArrivals(
+                            favorite,
+                            apiKey
+                        )
+
+                    TransitProvider.GYEONGGI_BUS ->
+                        loadGyeonggiBusArrivals(
                             favorite,
                             apiKey
                         )
@@ -945,11 +975,35 @@ class TransitRepository(
             TransitStopState(
                 favoriteId = favorite.id,
                 status = TransitStatus.ERROR,
-                message = MESSAGE_ERROR,
+                message = if (e is BusRouteAuthException) {
+                    e.message ?: MESSAGE_ERROR
+                } else {
+                    MESSAGE_ERROR
+                },
                 updatedAt = System.currentTimeMillis()
             )
         }
     }
+
+    // ---------------------------------------------------------
+    // 노선번호 검색 (서울·경기 통합)
+    // ---------------------------------------------------------
+
+    private val busRouteSearch = BusRouteSearch(prefs)
+
+    suspend fun searchBusRoutes(
+        region: BusRegion,
+        query: String
+    ): BusRouteSearchResponse = busRouteSearch.searchRoutes(region, query)
+
+    suspend fun loadBusRouteStops(
+        route: BusRouteSummary
+    ): BusRouteStopsResponse = busRouteSearch.loadRouteStops(route)
+
+    fun favoriteFromBusRoute(
+        route: BusRouteSummary,
+        stop: BusRouteStop
+    ): FavoriteTransit = busRouteSearch.favoriteFor(route, stop)
 
     // ---------------------------------------------------------
     // Seoul Bus API
@@ -1368,6 +1422,149 @@ class TransitRepository(
         } else {
             "${minutes}분 ${remainder}초 후"
         }
+    }
+
+    // ---------------------------------------------------------
+    // Gyeonggi Bus API (경기버스정보 v2)
+    // ---------------------------------------------------------
+
+    private fun loadGyeonggiBusArrivals(
+        favorite: FavoriteTransit,
+        apiKey: String
+    ): List<TransitArrival> {
+        val routeId = favorite.routeId.trim()
+        if (routeId.isBlank() || favorite.stopSeq <= 0) {
+            throw BusRouteAuthException(
+                "경기 노선 정보가 없습니다. 노선 검색에서 정류장을 다시 저장해 주세요."
+            )
+        }
+
+        val requestUrl = buildString {
+            append(GYEONGGI_BUS_ARRIVAL_URL)
+            append("?serviceKey=").append(encodeApiKey(apiKey))
+            append("&stationId=").append(urlEncode(favorite.stopId.trim()))
+            append("&routeId=").append(urlEncode(routeId))
+            append("&staOrder=").append(favorite.stopSeq)
+            append("&format=json")
+        }
+
+        val response = try {
+            httpGet(requestUrl)
+        } catch (e: IOException) {
+            val raw = e.message.orEmpty()
+            if (raw.contains("401") || raw.contains("403")) {
+                throw BusRouteAuthException(MESSAGE_GYEONGGI_ARRIVAL_AUTH)
+            }
+            throw e
+        }
+        if (response.isBlank()) return emptyList()
+
+        if (response.startsWith("{")) {
+            val root = JSONObject(response)
+            val envelope = root.optJSONObject("response") ?: root
+            val header = envelope.optJSONObject("msgHeader")
+                ?: envelope.optJSONObject("header")
+            val resultCode = header?.let {
+                jsonString(it, "headerCd").ifBlank { jsonString(it, "resultCode") }
+            }.orEmpty()
+            if (resultCode == "03" || resultCode == "3" || resultCode == "4") {
+                return emptyList()
+            }
+            if (resultCode.isNotBlank() && resultCode != "0" && resultCode != "00") {
+                throw IOException("경기도버스 응답 오류($resultCode)")
+            }
+            val body = envelope.optJSONObject("msgBody")
+                ?: envelope.optJSONObject("body") ?: return emptyList()
+            val item = body.optJSONObject("busArrivalItem") ?: return emptyList()
+            if (jsonString(item, "flag").equals("STOP", true)) return emptyList()
+            return gyeonggiArrivalFrom(
+                routeName = jsonString(item, "routeName").ifBlank { favorite.routeName },
+                flag = jsonString(item, "flag"),
+                seconds1 = firstLong(item, "predictTimeSec1", "predictTime1"),
+                seconds2 = firstLong(item, "predictTimeSec2", "predictTime2"),
+                location1 = jsonString(item, "locationNo1").toIntOrNull(),
+                lastStation = jsonString(item, "stationNm1"),
+                nextStation = jsonString(item, "routeDestName"),
+                favorite = favorite
+            )
+        }
+
+        if (response.startsWith("<")) {
+            val resultCode = xmlTag(response, "headerCd")
+                .ifBlank { xmlTag(response, "resultCode") }
+            if (resultCode == "03" || resultCode == "3" || resultCode == "4") {
+                return emptyList()
+            }
+            if (resultCode.isNotBlank() && resultCode != "0" && resultCode != "00") {
+                throw IOException("경기도버스 응답 오류($resultCode)")
+            }
+            val block = xmlBlocks(response, "busArrivalItem").firstOrNull()
+                ?: return emptyList()
+            return gyeonggiArrivalFrom(
+                routeName = xmlTag(block, "routeName").ifBlank { favorite.routeName },
+                flag = xmlTag(block, "flag"),
+                seconds1 = firstLongFromText(
+                    xmlTag(block, "predictTimeSec1"),
+                    xmlTag(block, "predictTime1")
+                ),
+                seconds2 = firstLongFromText(
+                    xmlTag(block, "predictTimeSec2"),
+                    xmlTag(block, "predictTime2")
+                ),
+                location1 = xmlTag(block, "locationNo1").toIntOrNull(),
+                lastStation = xmlTag(block, "stationNm1"),
+                nextStation = xmlTag(block, "routeDestName"),
+                favorite = favorite
+            )
+        }
+
+        return emptyList()
+    }
+
+    /** predictTimeSec*(초)를 우선 쓰고, 없으면 predictTime*(분)을 초로 바꾼다. */
+    private fun firstLong(
+        item: JSONObject,
+        secondsKey: String,
+        minutesKey: String
+    ): Long? {
+        val seconds = jsonString(item, secondsKey).toLongOrNull()
+        if (seconds != null && seconds >= 0L) return seconds
+        return firstLongFromText("", jsonString(item, minutesKey))
+    }
+
+    private fun firstLongFromText(seconds: String, minutes: String): Long? {
+        val sec = seconds.trim().toLongOrNull()
+        if (sec != null && sec >= 0L) return sec
+        val min = minutes.trim().toLongOrNull()
+        return if (min != null && min >= 0L) min * 60L else null
+    }
+
+    private fun gyeonggiArrivalFrom(
+        routeName: String,
+        flag: String,
+        seconds1: Long?,
+        seconds2: Long?,
+        location1: Int?,
+        lastStation: String,
+        nextStation: String,
+        favorite: FavoriteTransit
+    ): List<TransitArrival> {
+        if (flag.equals("STOP", true)) return emptyList()
+        val first = seconds1?.takeIf { it >= 0L } ?: return emptyList()
+        val second = seconds2?.takeIf { it >= 0L }
+        return listOf(
+            TransitArrival(
+                routeName = routeName.ifBlank { favorite.routeName },
+                direction = favorite.direction,
+                firstMessage = formatArrivalSeconds(first),
+                secondMessage = second?.let { formatArrivalSeconds(it) }.orEmpty(),
+                remainingStops = location1?.takeIf { it >= 0 },
+                minutesUntil = roundedArrivalMinutes(first),
+                stopsBefore = location1?.takeIf { it >= 0 },
+                lastStationName = lastStation,
+                nextStationName = nextStation
+            )
+        )
     }
 
     // ---------------------------------------------------------
