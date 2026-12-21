@@ -86,17 +86,33 @@ class NightDepartureActivity : Activity() {
         ?: NightDeparture.targetDateMillis()
 
     // 마지막으로 입력했던 출발 시각을 기본 선택으로 둔다.
-    val savedTime = NightDeparture.read(this).departureTime
-    val defaultTime =
-      savedTime.takeIf {
-        it.matches(Regex("[0-9]{2}:[0-9]{2}"))
-      } ?: "08:00"
+    // 이미 지난 시각이면 지금부터 1시간 뒤를 기본값으로 보여 준다.
+    var candidate = parseDefaultTime(
+      NightDeparture.read(this).departureTime
+    ) ?: (8 to 0)
 
-    hour = defaultTime.substring(0, 2).toInt()
-    minute = defaultTime.substring(3, 5).toInt()
+    hour = candidate.first
+    minute = candidate.second
+
+    if (departMillis() <= System.currentTimeMillis()) {
+      val next = Calendar.getInstance().apply {
+        timeInMillis = System.currentTimeMillis() + 60L * 60_000L
+      }
+      hour = next.get(Calendar.HOUR_OF_DAY)
+      minute = next.get(Calendar.MINUTE)
+    }
 
     setContentView(buildContent())
     render()
+  }
+
+  private fun parseDefaultTime(
+    value: String
+  ): Pair<Int, Int>? {
+    if (!value.matches(Regex("[0-9]{2}:[0-9]{2}"))) return null
+    val h = value.substring(0, 2).toInt()
+    val m = value.substring(3, 5).toInt()
+    return if (h in 0..23 && m in 0..59) h to m else null
   }
 
   private fun dp(value: Int): Int =

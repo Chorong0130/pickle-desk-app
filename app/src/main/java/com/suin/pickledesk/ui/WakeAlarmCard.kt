@@ -153,7 +153,7 @@ fun WakeAlarmCard(
       }
 
       Text(
-        text = "매일 밤 10시에 ${NightDeparture.targetWord(now)} 출발 시각을 " +
+        text = "매일 밤 10시에 다음 날 출발 시각을 " +
           "물어봐요 · 입력한 시각 1시간 전에 알람 · 다음 질문 " +
           "${promptWord} ${deskClock(nextPrompt)}",
         color = DeskColors.TextSecondary,

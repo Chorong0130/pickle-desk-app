@@ -154,10 +154,14 @@ object NightDeparture {
    */
   fun skipTargetDate(
     context: Context,
-    now: Long = System.currentTimeMillis()
+    now: Long = System.currentTimeMillis(),
+    explicitTargetMillis: Long? = null
   ) {
     val app = context.applicationContext
-    val targetKey = targetDateKey(now)
+    val targetKey = dateKey(
+      explicitTargetMillis?.takeIf { it > 0L }
+        ?: targetDateMillis(now)
+    )
     val current = WakeAlarmScheduler.getState(app)
 
     if (

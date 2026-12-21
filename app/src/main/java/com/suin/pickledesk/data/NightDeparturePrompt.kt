@@ -164,7 +164,8 @@ object NightDeparturePrompt {
   }
 
   private fun skipPendingIntent(
-    context: Context
+    context: Context,
+    targetDateMillis: Long
   ): PendingIntent {
     val app = context.applicationContext
     val intent = Intent(
@@ -172,6 +173,7 @@ object NightDeparturePrompt {
       NightDeparturePromptReceiver::class.java
     ).apply {
       action = ACTION_SKIP
+      putExtra(EXTRA_TARGET_DATE, targetDateMillis)
     }
 
     return PendingIntent.getBroadcast(
@@ -250,7 +252,7 @@ object NightDeparturePrompt {
     }
 
     val open = openPendingIntent(app, targetDate)
-    val skip = skipPendingIntent(app)
+    val skip = skipPendingIntent(app, targetDate)
 
     val builder = if (
       Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -328,9 +330,15 @@ class NightDeparturePromptReceiver : BroadcastReceiver() {
       }
 
       NightDeparturePrompt.ACTION_SKIP -> {
+        val target = intent.getLongExtra(
+          NightDeparturePrompt.EXTRA_TARGET_DATE,
+          0L
+        ).takeIf { it > 0L }
+
         NightDeparture.skipTargetDate(
           app,
-          System.currentTimeMillis()
+          System.currentTimeMillis(),
+          target
         )
       }
     }
