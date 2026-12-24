@@ -52,7 +52,7 @@ data class CalendarSnapshot(
 )
 
 
-// 일정 탭에서는 Google 공휴일 구독·절기 캘린더 이벤트를
+// 일정 탭에서는 Google 공휴일 구독·절기·법정기념일 캘린더 이벤트를
 // 표시하지 않는다. 제목이 아니라 캘린더 표시 이름으로 판별한다.
 internal fun isHolidayCalendarName(name: String): Boolean {
 
@@ -62,7 +62,8 @@ internal fun isHolidayCalendarName(name: String): Boolean {
     return normalized.contains("holiday") ||
         normalized.contains("휴일") ||
         normalized.contains("공휴일") ||
-        normalized.contains("절기")
+        normalized.contains("절기") ||
+        normalized.contains("기념일")
 }
 
 
