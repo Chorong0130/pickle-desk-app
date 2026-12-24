@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 
 
@@ -49,6 +50,20 @@ data class CalendarSnapshot(
     val loadedAt: Long = 0L,
     val error: String? = null
 )
+
+
+// 일정 탭에서는 Google 공휴일 구독·절기 캘린더 이벤트를
+// 표시하지 않는다. 제목이 아니라 캘린더 표시 이름으로 판별한다.
+internal fun isHolidayCalendarName(name: String): Boolean {
+
+    val normalized =
+        name.trim().lowercase(Locale.ROOT)
+
+    return normalized.contains("holiday") ||
+        normalized.contains("휴일") ||
+        normalized.contains("공휴일") ||
+        normalized.contains("절기")
+}
 
 
 class CalendarRepository(context: Context) {
@@ -782,6 +797,12 @@ class CalendarRepository(context: Context) {
                         ?: appContext.getString(
                             R.string.calendar_unnamed
                         )
+
+                // 휴일·절기 캘린더 이벤트는 결과에 넣지 않는다.
+                if (isHolidayCalendarName(calendarName)) {
+
+                    continue
+                }
 
                 result.add(
                     CalendarEvent(

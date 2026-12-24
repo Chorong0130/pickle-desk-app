@@ -35,6 +35,7 @@ import com.suin.pickledesk.R
 import com.suin.pickledesk.data.CalendarOption
 import com.suin.pickledesk.data.CalendarSnapshot
 import com.suin.pickledesk.data.DeviceScheduleItem
+import com.suin.pickledesk.data.isHolidayCalendarName
 import com.suin.pickledesk.data.parseDeviceCalendarMillis
 import com.suin.pickledesk.data.ScheduleItem
 import java.text.ParsePosition
@@ -1294,6 +1295,12 @@ private fun mergeScheduleItems(
     }.toSet()
 
     val synced = deviceScheduleItems.mapNotNull { item ->
+
+        // 서버에 남아 있는 휴일·절기 캘린더 동기화 항목도 숨긴다.
+        if (isHolidayCalendarName(item.calendarName)) {
+
+            return@mapNotNull null
+        }
 
         val begin = parseDeviceCalendarMillis(item.begin)
             ?: return@mapNotNull null

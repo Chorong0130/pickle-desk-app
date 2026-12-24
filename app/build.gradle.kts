@@ -128,8 +128,8 @@ android {
         minSdk = 24
         targetSdk = 34
 
-        versionCode = 9
-        versionName = "1.3.3"
+        versionCode = 10
+        versionName = "1.3.4"
 
         // --- 홈서버 / 터널 / 알림 ---------------------------------------
         // 비어 있으면 앱은 설정 화면에서 입력한 주소만 사용한다.
