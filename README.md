@@ -56,7 +56,7 @@ _부트로더 우회 → 커스텀 ROM → 네이티브 앱 → 라즈베리파�
 | **앱** | Kotlin · Jetpack Compose(Material3) 단일 Activity, 하단 5탭 키오스크 |
 | **서버** | 라즈베리파이4 8GB(Raspberry Pi OS Lite 64-bit)의 Python 표준 라이브러리 전용 HTTP 서버 + Cloudflare Tunnel (2026-12 집 PC에서 이전) |
 | **외부 연동** | Android Calendar, MediaSession/Spotify, CameraX(부재중 방범), 서울시 버스·지하철·TAGO, Open-Meteo |
-| **규모** | Kotlin 약 27,500줄 / 39파일 · Python(홈서버) 약 7,500줄 · debug APK 약 8.9MiB(arm64-v8a) |
+| **규모** | Kotlin 약 2.8만 줄 / 51파일 · Python(홈서버) 약 7,800줄 · debug APK 약 8.9MiB(arm64-v8a) |
 
 > ⚠️ **이 앱은 개인 데이터를 다룹니다.** 실제로 쓰려면 잔고·일정이 들어가므로, 주소와 토큰은 절대 저장소에 올리지 마세요. 이 저장소의 모든 예시 값은 가짜입니다. → [4장](#4-환경변수--보안-구조)
 
@@ -147,7 +147,7 @@ flowchart LR
 | **v1.3.4** | 2026-12-24 | **공휴일 일정 숨김** — 일정 탭에서 캘린더 표시 이름에 `holiday`·`휴일`·`공휴일`·`절기`가 들어간 캘린더(Google 공휴일 구독, 대한민국의 휴일, 공휴일, 절기와 세시풍속 등)의 이벤트를 건너뜁니다. 제목이 아닌 캘린더 이름으로만 판별하며 개인 캘린더 이벤트는 그대로 보입니다. |
 | **v1.3.3** | 2026-12-22 | **버스 운행종료 표시 수정** — 서울버스 `arrmsg1`에 `운행종료`·`출발대기`·`막차`·`종료`가 있으면 `traTime1`이 0이어도 `minutesUntil=null`로 두어 "곧 도착" 대신 원래 문구를 표시하고, `traTime1=0`이어도 `arrmsg1`에 "곧 도착"이 없으면 원문을 그대로 씁니다(지하철도 동일 안내 문구 방어). |
 | **v1.3.2** | 2026-12-22 | **서울·경기 버스 노선번호 검색 → 정류장 탭 원터치 즐겨찾기** — 이동 탭 `+ 정류장/노선 추가`를 누르면 노선 번호 검색이 먼저 열립니다(지역 칩 `전체`·`서울`·`경기`). 서울은 `busRouteInfo/getBusRouteList`+`getStaionByRoute`, 경기는 경기버스정보 v2 `getBusRouteListv2`+`getBusRouteStationListv2`로 노선을 찾고 정류소 순번·번호·방면·회차지를 보여 주며, 정류장을 누르면 즉시 자주 타는 정류장·노선에 저장됩니다(중복 방지, 기존 직접 입력 arsId·nodeId 방식도 유지). |
-| **v1.3.1** | 2026-12-22 | **출발 시각 서버 동기화·이동 브리핑** — S25U에서 입력한 출발 시각·건너뛰기가 서버 `wakeAlarm`(`departureDate`, `departureTime`, `departMillis`, `skippedDate`)에 즉시 저장(`POST /api/wake-alarm`)되고, 토스 프론트가 30초 폴링으로 받아 출발 60분 전 알람을 자동으로 무장(건너뛴 날짜면 취소)합니다. 두 기기 모두 이동 탭 카드에 `다음 알람: 오늘 07:50 (출발 08:50)`을 같은 문구로 보여 주며, 입력 화면에서 돌아오면 즉시 반영됩니다. 자주 타는 정류장·노선에 집 앞 **1120번 양방향**(`10298` 삼양동입구·`10297` 하계동)을 기본 등록(기존 목록과 중복 없이 병합)했습니다. |
+| **v1.3.1** | 2026-12-22 | **출발 시각 서버 동기화·이동 브리핑** — 폰에서 입력한 출발 시각·건너뛰기가 서버 `wakeAlarm`(`departureDate`, `departureTime`, `departMillis`, `skippedDate`)에 즉시 저장(`POST /api/wake-alarm`)되고, 토스 프론트가 30초 폴링으로 받아 출발 60분 전 알람을 자동으로 무장(건너뛴 날짜면 취소)합니다. 두 기기 모두 이동 탭 카드에 `다음 알람: 오늘 07:50 (출발 08:50)`을 같은 문구로 보여 주며, 입력 화면에서 돌아오면 즉시 반영됩니다. 자주 타는 정류장·노선 기본값(양방향 2곳)을 기존 목록과 중복 없이 병합해 자동 등록했습니다. |
 | **v1.3.0** | 2026-12-21 | **전날 밤 10시 출발 시각 입력 방식** — 일정·이동시간으로 출발 시각을 추정하던 80분 기본값 경로를 완전히 없앴습니다. 매일 **22:00** 에 "내일(M/d) 몇 시에 출발하시나요?" 알림(탭하면 큰 시각 입력 화면)이 뜨고, 입력한 출발 시각에서 **정확히 60분 전**(30분 내림 없음, 예: 08:50 → 07:50)에 알람이 울립니다. **필요 없음**을 누르면 그 날짜 하루만 건너뛰고 다음 날 밤 22:00에 다시 묻습니다. 이동 탭 카드에서도 언제든 입력·변경·건너뛰기가 가능하며, 부팅 시 22:00 질문 알람을 다시 등록합니다. 서버 `wakeAlarm` 설정 읽기는 그대로 호환됩니다. |
 | **v1.2.2** | 2026-12-18 | **집 와이파이 자동 보고** — 폰에서만 도는 포그라운드 서비스 `HomeWifiService`가 Wi-Fi 연결을 감지하면 ① `DESK_LAN_URLS`의 LAN 주소로 `/health`가 200이면(집 LAN에 있다는 뜻) 또는 ② `DESK_HOME_SSID`와 연결된 Wi-Fi 이름이 같으면(정밀 위치 권한이 이미 허용된 경우) `/api/status`에 `phone_at_home=true`를 자동으로 보고합니다. 부재중 방범 감시는 `phone_at_home`이 참이면 켜지지 않습니다. **연결이 끊길 때(외출)는 보고하지 않습니다.** `DESK_LAN_URLS`(쉼표 구분 LAN 주소 목록) 키도 추가했습니다. 실제 Wi-Fi 이름·토큰은 `local.properties`에만 둡니다. |
 | **v1.2.1** | 2026-12-17 | **일정 탭 정리** — 맨 위 **D-Day UI를 제거**하고(내 D-Day 추가·삭제 버튼 포함, `ddays` 데이터 파싱은 유지), 표시 상한을 **15건**으로 정했습니다. 당일 종료 시각이 지난 일정은 그 시각에 즉시 숨기고, 같은 날 같은 제목의 서버·기기 일정 중복을 제거합니다. |
@@ -421,7 +421,7 @@ buildConfigField("String", "DEFAULT_SERVER_URL",
 
 ### 3-3. 홈서버 띄우기
 
-**2026-12부터는 라즈베리파이4 8GB(Raspberry Pi OS Lite 64-bit)가 홈서버입니다.** 작업 폴더는 `/home/pi/pickle-home-server/`, 서비스는 `systemd`(`pickle-home-server.service`·`pickle-tunnel.service`)로 부팅 때 자동으로 뜹니다. 설치·복구 절차와 환경변수는 [home-server/raspberry-pi/README.md](home-server/raspberry-pi/README.md), 유닛·터널 보고 스크립트 템플릿은 `home-server/raspberry-pi/`에 있습니다(→ [3-9](#39-라즈베리파이4-8gb-홈서버로-이전)).
+**2026-12부터는 라즈베리파이4 8GB(Raspberry Pi OS Lite 64-bit)가 홈서버입니다.** 작업 폴더는 `/home/pi/pickle-home-server/`, 서비스는 `systemd`(`pickle-home-server.service`·`pickle-tunnel.service`)로 부팅 때 자동으로 뜹니다. 설치·복구 절차와 환경변수는 [home-server/raspberry-pi/README.md](home-server/raspberry-pi/README.md), 유닛·터널 보고 스크립트 템플릿은 `home-server/raspberry-pi/`에 있습니다(→ [3-9](#3-9-라즈베리파이4-8gb-홈서버로-이전)).
 
 집 PC(Windows)에서 직접 띄우려면 같은 `server/` 폴더를 그대로 쓰면 됩니다.
 
@@ -473,8 +473,8 @@ server\start-tunnel.bat
       "transferMinutes": 7,
       "bufferMinutes": 10,
       "legs": [
-        { "routeName": "1120", "stopId": "00000", "stopName": "출발 정류장", "direction": "목적지 방면" },
-        { "routeName": "3500", "stopId": "00000", "stopName": "환승 정류장", "direction": "목적지 방면" }
+        { "routeName": "100", "stopId": "00000", "stopName": "출발 정류장", "direction": "목적지 방면" },
+        { "routeName": "200", "stopId": "00000", "stopName": "환승 정류장", "direction": "목적지 방면" }
       ]
     }
   }
@@ -503,7 +503,7 @@ server\start-tunnel.bat
 
 **야간 수면 모드** — 밤 시간대(기본 23:30~06:00)에는 화면 밝기를 2% 수준으로 떨어뜨려 침실에서 눈이 덜 부시게 합니다. 기본은 켜짐이고 설정에서 시간·밝기를 바꿀 수 있으며, 기상 알람이 울리는 동안에는 원래 밝기로 돌아옵니다.
 
-**CCTV 감지 알림** — 움직임이 감지되면 홈서버가 **ntfy** 로 알림을 보내 S25U에서 바로 확인할 수 있습니다. 예전 상주 알림 서비스를 없애고 푸시로 바꾸면서 배터리·알림 피로를 줄였습니다(터널 주소 조회용 토픽과 감지 알림 토픽은 `DESK_NTFY_TOPIC`·`CCTV_NTFY_TOPIC`으로 분리).
+**CCTV 감지 알림** — 움직임이 감지되면 홈서버가 **ntfy** 로 알림을 보내 폰에서 바로 확인할 수 있습니다. 예전 상주 알림 서비스를 없애고 푸시로 바꾸면서 배터리·알림 피로를 줄였습니다(터널 주소 조회용 토픽과 감지 알림 토픽은 `DESK_NTFY_TOPIC`·`CCTV_NTFY_TOPIC`으로 분리).
 
 **집 PC 카드** — 홈서버가 살아 있으면 CPU·RAM 사용률과 C: 드라이브 여유/사용률을 보여 주고, `화면 끄기`·`재부팅` 버튼을 제공합니다. 재부팅은 저장하지 않은 작업이 날아갈 수 있어 확인 대화상자를 한 번 더 거칩니다.
 
@@ -541,7 +541,7 @@ gradle --no-daemon assembleDebug
 # 산출물: app/build/outputs/apk/debug/app-debug.apk
 ```
 
-APK가 크면 ABI를 줄입니다(이 프로젝트는 `arm64-v8a`만 남겨 약 30MiB).
+APK가 크면 ABI를 줄입니다(이 프로젝트는 `arm64-v8a`만 남깁니다).
 
 ```kotlin
 // app/build.gradle.kts
