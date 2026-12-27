@@ -226,7 +226,7 @@ fun TransitSearchDialog(
                             onValueChange = { query = it },
                             enabled = !searching,
                             modifier = Modifier.weight(1f),
-                            label = { Text("노선 번호 (예: 1120, 3500)") },
+                            label = { Text("노선 번호 (예: 100, 200)") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { runSearch() })

@@ -159,9 +159,6 @@ private fun rememberTransitRepository(prefs: Prefs): TransitRepository {
     val repository = remember(context, prefs) {
         TransitRepository(context, prefs)
     }
-    LaunchedEffect(repository) {
-        repository.seedDefaultsIfNeeded()
-    }
     return repository
 }
 
@@ -1466,13 +1463,13 @@ private fun TransitFavoriteDialog(
                         modifier = Modifier.weight(1f),
                         label = { Text(when {
                             provider == TransitProvider.SEOUL_SUBWAY -> "역명 검색"
-                            byRoute -> "노선명 검색 (예: 1120)"
+                            byRoute -> "노선명 검색 (예: 100)"
                             else -> "정류장명 검색"
                         }) },
                         placeholder = { Text(when {
-                            provider == TransitProvider.SEOUL_SUBWAY -> "예: 창동"
-                            byRoute -> "예: 1120"
-                            else -> "예: 창5동현대1차"
+                            provider == TransitProvider.SEOUL_SUBWAY -> "예: 시청"
+                            byRoute -> "예: 100"
+                            else -> "예: 시청앞"
                         }) },
                         singleLine = true
                     )
